@@ -138,7 +138,7 @@ Depuis un clone neuf :
 ```sh
 git clone https://github.com/laurent-malorean/rpi-monitor-rust.git
 cd rpi-monitor-rust
-git config core.hooksPath .githooks       # active les hooks : tests avant chaque commit, binaire Pi après
+git config core.hooksPath .githooks       # active les hooks : tests avant chaque commit et chaque envoi, binaire Pi après
 cargo test                                # tous les tests (aucun Raspberry Pi nécessaire)
 cargo clippy --all-targets -- -D warnings # aucun avertissement toléré
 cargo run -- --demo                       # TUI en mode démo (automatique hors Linux)
@@ -147,7 +147,7 @@ cargo run                                 # TUI avec capteurs réels, à lancer 
 scripts/build-pi.sh                       # binaire du Pi dans dist/
 ```
 
-Chaque tâche se développe sur sa propre branche, dans son propre dossier de travail : [docs/travail-en-branches.md](docs/travail-en-branches.md).
+Chaque révision envoyée sur GitHub est vérifiée automatiquement (tests avec Node obligatoire, clippy, failles des dépendances, compilation pour le Pi). Chaque tâche se développe sur sa propre branche, dans son propre dossier de travail : [docs/travail-en-branches.md](docs/travail-en-branches.md).
 
 ## Architecture
 

@@ -65,4 +65,8 @@ Quand l'utilisateur demande de commiter :
 
 Un hook `pre-commit` (dans `.githooks/`, activé via `git config core.hooksPath .githooks`) lance `cargo test` avant chaque commit et bloque le commit si un test échoue. Sur un nouveau clone, lancer `git config core.hooksPath .githooks` pour l'activer.
 
+Un hook `pre-push` (même dossier) relance avant chaque envoi `cargo test` et `cargo clippy --all-targets -- -D warnings`, et annule l'envoi en cas d'échec. Ne jamais le contourner (`--no-verify`).
+
+Sur GitHub, `.github/workflows/verification.yml` vérifie chaque révision envoyée (tests avec Node obligatoire, clippy, failles connues des dépendances avec `cargo audit`, compilation pour le Pi) : le verdict est attaché au commit exact. Une branche ne se fusionne dans `main` qu'avec ce verdict vert.
+
 Un hook `post-commit` (même dossier) recompile ensuite le binaire du Pi (`scripts/build-pi.sh`) : `dist/rpi-monitor` est donc à jour après chaque commit. Un échec de build est signalé mais ne remet pas le commit en cause.

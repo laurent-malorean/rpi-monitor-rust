@@ -1,0 +1,62 @@
+# Vérification de chaque révision envoyée (branches de tâche et main) : le verdict est attaché au commit exact.
+# Node est obligatoire ici (RPI_MONITOR_REQUIRE_NODE) : les tests de l'interface Web ne peuvent pas être sautés.
+name: verification
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests, clippy, dépendances
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RPI_MONITOR_REQUIRE_NODE: "1"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests (Node obligatoire)
+        run: cargo test
+      - name: Clippy sans avertissement toléré
+        run: cargo clippy --all-targets -- -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Failles connues des dépendances
+        run: cargo audit
+
+  pi:
+    name: Compilation pour le Pi (aarch64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - uses: mlugg/setup-zig@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - uses: Swatinem/rust-cache@v2
+      - name: Binaire du Pi (glibc 2.36, Raspberry Pi OS Bookworm)
+        run: cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36

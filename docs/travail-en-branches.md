@@ -42,7 +42,8 @@ Un test non exécuté (par exemple les tests Web sans Node) est signalé comme t
 
 - La branche se pousse (`git push origin <tache>`), jamais directement dans `main`. L'envoi se fait avec le compte GitHub personnel (voir `CLAUDE.local.md`).
 - Avant de fusionner : `git fetch`, puis rebaser la branche sur `origin/main` pour traiter les conflits dans la branche et non dans `main`, et relancer les vérifications ci-dessus sur le résultat.
-- La fusion dans `main` est faite par l'agent principal après ces vérifications, jamais par l'agent qui a développé la tâche.
+- L'envoi déclenche le hook `pre-push` (tests et clippy) puis la vérification GitHub (`.github/workflows/verification.yml`) sur la révision exacte.
+- La fusion dans `main` est faite par l'agent principal après ces vérifications et le verdict GitHub vert, jamais par l'agent qui a développé la tâche.
 
 ## Nettoyer, après la fusion
 
