@@ -45,6 +45,8 @@ Palette, niveaux d'alerte, composants et règles d'affichage des indicateurs : `
 
 Toute méthode autre que GET sur les données est refusée (405) : aucun client ne peut agir sur le matériel.
 
+Contrat commun service / page : `tests/exemples-api/` contient une réponse exemple par route GET, produite à partir d'une machine fictive stable. Côté Rust, chaque exemple doit être exactement la réponse du service (régénération volontaire : `MAJ_EXEMPLES_API=1 cargo test contract`, puis relire le diff). Côté Node, la page affiche ces mêmes exemples avec sa vraie fonction d'affichage : aucun « indisponible », aucun nombre invalide dans les graphiques. Un champ renommé ou retiré d'un côté casse donc un test de l'autre.
+
 ## Sécurité
 
 Le service écoute sur 127.0.0.1 par défaut ; un tunnel le publie. Derrière un tunnel, toutes les requêtes arrivent depuis 127.0.0.1 : filtrer par adresse source est inutile, d'où l'authentification applicative (mot de passe en fichier, cookie de session aléatoire HttpOnly / SameSite=Strict, 5 échecs par minute, en-têtes CSP et nosniff). Le mot de passe est le fichier `password` à côté de l'exécutable (droits 600 exigés). Le démarrage est refusé s'il manque, sauf `--no-auth` explicite.

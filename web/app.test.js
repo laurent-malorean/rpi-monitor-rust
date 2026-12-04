@@ -7,14 +7,22 @@ class FakeEl {
   constructor(tag) { this.tagName = tag.toUpperCase(); this.attrs = {}; this.children = []; this.className = ''; this.nodeType = 1; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k]; }
-  append(...cs) { this.children.push(...cs); }
+  append(...cs) { this.children.push(...cs.map((c) => (typeof c === 'string' ? { nodeType: 3, text: c } : c))); }
   get textContent() { return this.children.map((c) => (c.nodeType === 3 ? c.text : c.textContent)).join(''); }
+  set textContent(text) { this.children = text ? [{ nodeType: 3, text: String(text) }] : []; }
+  get childElementCount() { return this.children.filter((c) => c.nodeType === 1).length; }
+  addEventListener() { /* aucun événement simulé */ }
+  get style() { return this._style || (this._style = {}); }
 }
+const all = (el) => [el, ...el.children.filter((c) => c.nodeType === 1).flatMap(all)];
 global.document = {
   createElement: (tag) => new FakeEl(tag),
   createElementNS: (_, tag) => new FakeEl(tag),
   createTextNode: (text) => ({ nodeType: 3, text }),
 };
+
+// Contrat commun avec le service : exemples de réponses vérifiés côté Rust (src/server/api.rs).
+const example = (name) => JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'tests', 'exemples-api', name + '.json'), 'utf8'));
 
 const LEVELS = { warn: 80, bad: 90 }; // seuils d'alerte des disques, tels que l'API les décrit
 
@@ -139,6 +147,31 @@ const tests = {
   },
   'diskLevel : suit les seuils reçus, sans valeur écrite dans la page'() {
     assert.equal(t.diskLevel(75, { warn: 70, bad: 95 }), 'warn');
+  },
+  'contrat : la page affiche les exemples de réponses du service, sans valeur manquante'() {
+    const page = { app: new FakeEl('main'), demo: new FakeEl('div') };
+    global.document.getElementById = (id) => page[id];
+    const d = example('metrics');
+    Object.assign(t.state, { metrics: d.metrics, diskLevels: d.disk_levels, current: example('current'), history: example('history'), stats: example('stats'), events: example('events') });
+    t.render();
+    const card = (id) => page.app.children.find((c) => c.getAttribute('id') === 'card-' + id);
+    assert.equal(page.app.childElementCount, d.metrics.length + 2, 'une carte par indicateur, plus Disques et Top RAM');
+    assert.ok(!page.app.textContent.includes('indisponible'), 'chaque champ des exemples est lu');
+    assert.ok(!page.app.textContent.includes('NaN') && !page.app.textContent.includes('undefined'));
+    const broken = all(page.app).flatMap((e) => Object.values(e.attrs)).filter((v) => v.includes('NaN') || v.includes('undefined'));
+    assert.deepEqual(broken, [], 'graphiques dessinés avec des nombres');
+    assert.equal(page.demo.hidden, true);
+    assert.ok(card('cpu').textContent.includes('CPU28%'), 'CPU 27,7 % arrondi au supérieur');
+    assert.ok(card('temp').textContent.includes('50.5°C'));
+    assert.ok(card('cpu').textContent.includes('min 20moy 24max 28'), card('cpu').textContent);
+    assert.ok(card('cpu').textContent.includes('Cœur 1Cœur 2'), 'une courbe par cœur');
+    assert.ok(card('fan').textContent.includes('0 tr/min'));
+    assert.ok(card('throttle').textContent.includes('sous-tension (depuis le boot)'));
+    assert.equal(all(card('fan')).filter((e) => e.tagName === 'LI').length, 1, 'un épisode du ventilateur');
+    assert.deepEqual(all(card('disks')).filter((e) => e.className.startsWith('fill')).map((e) => e.className), ['fill', 'fill bad']);
+    assert.ok(card('top-ram').textContent.includes('chromium'));
+    const health = example('health');
+    assert.equal(typeof health.version, 'string');
   },
   'eventLines : plus récents d abord, limités'() {
     const ev = Array.from({ length: 8 }, (_, i) => ({ start: i * 100, end: i * 100 + 60, peak: 1 }));

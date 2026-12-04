@@ -1,0 +1,86 @@
+{
+  "demo": false,
+  "disks": [
+    {
+      "mount": "/",
+      "percent": 20.51,
+      "total_mb": 59000.0,
+      "used_mb": 12100.5
+    },
+    {
+      "mount": "/media/sauvegarde",
+      "percent": 92.11,
+      "total_mb": 1900000.0,
+      "used_mb": 1750000.0
+    }
+  ],
+  "metrics": {
+    "cpu": {
+      "cores": [
+        14.0,
+        19.0
+      ],
+      "label": "CPU",
+      "unit": "%",
+      "value": 27.7
+    },
+    "fan": {
+      "active": false,
+      "label": "Ventilateur",
+      "pwm": 0,
+      "rpm": 0,
+      "state": 0,
+      "unit": "",
+      "value": 0.0
+    },
+    "freq": {
+      "label": "Fréquence",
+      "unit": "MHz",
+      "value": 1520.0
+    },
+    "power": {
+      "label": "Consommation",
+      "unit": "W",
+      "value": 4.25
+    },
+    "ram": {
+      "label": "RAM",
+      "unit": "%",
+      "value": 38.5
+    },
+    "swap": {
+      "label": "Swap",
+      "unit": "%",
+      "value": 2.25
+    },
+    "temp": {
+      "label": "Température",
+      "unit": "°C",
+      "value": 50.5
+    },
+    "throttle": {
+      "active": false,
+      "label": "Throttling",
+      "now": [],
+      "since_boot": [
+        "sous-tension",
+        "throttle"
+      ],
+      "unit": "",
+      "value": 0.0
+    }
+  },
+  "top_ram": [
+    {
+      "mb": 512.46,
+      "name": "chromium",
+      "percent": 6.25
+    },
+    {
+      "mb": 8.5,
+      "name": "rpi-monitor",
+      "percent": 0.1
+    }
+  ],
+  "ts": 1700000000.0
+}

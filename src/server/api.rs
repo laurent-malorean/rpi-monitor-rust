@@ -413,6 +413,74 @@ mod tests {
         assert!(v["events"]["throttle"].as_array().unwrap().is_empty());
     }
 
+    /// Machine fictive stable : chaque champ de chaque réponse a une valeur (sauf ce qui manque vraiment sur un Pi).
+    fn contract_machine() -> Mutex<History> {
+        let mut h = History::new();
+        let t0 = CONTRACT_NOW - 120.0;
+        for i in 0..12 {
+            let ts = t0 + 10.0 * i as f64;
+            let f = i as f64;
+            h.record_slow(ts, &Readings {
+                cpu: Some(20.0 + (f * 0.7) % 30.0),
+                freq: Some(1500.0 + 10.0 * (i % 9) as f64),
+                power: Some(4.0 + (i % 5) as f64 * 0.25),
+                ram: Some(35.5 + (i % 4) as f64),
+                swap: Some(2.25),
+                temp: Some(48.0 + (i % 6) as f64 * 0.5),
+                throttle: Some(parse_throttled(if (8..10).contains(&i) { 0x50005 } else { 0x50000 })),
+                cores: (0..2).map(|c| Some(10.0 + 5.0 * c as f64 + (f % 7.0))).collect(),
+            });
+            let on = (3..6).contains(&i);
+            h.record_fast(ts, Some(FanReading { state: Some(if on { 2 } else { 0 }), pwm: Some(if on { 128 } else { 0 }), rpm: Some(if on { 3120 } else { 0 }) }));
+        }
+        h.record_disks(vec![
+            crate::sensors::DiskUsage { mount: "/".into(), total_mb: 59_000.0, used_mb: 12_100.5 },
+            crate::sensors::DiskUsage { mount: "/media/sauvegarde".into(), total_mb: 1_900_000.0, used_mb: 1_750_000.0 },
+        ]);
+        h.record_top(vec![
+            crate::sensors::ProcessRam { name: "chromium".into(), mb: 512.46, percent: 6.25 },
+            crate::sensors::ProcessRam { name: "rpi-monitor".into(), mb: 8.5, percent: 0.1 },
+        ]);
+        Mutex::new(h)
+    }
+
+    const CONTRACT_NOW: f64 = 1_700_000_000.0;
+    const CONTRACT_ROUTES: [(&str, &str); 6] = [
+        ("health", "/api/v1/health"),
+        ("metrics", "/api/v1/metrics"),
+        ("current", "/api/v1/metrics/current"),
+        ("history", "/api/v1/metrics/history?period=900"),
+        ("stats", "/api/v1/metrics/stats?period=900"),
+        ("events", "/api/v1/metrics/events?period=900"),
+    ];
+
+    /// Contrat commun avec la page Web : `web/app.test.js` affiche ces mêmes exemples.
+    /// Après un changement voulu de l'API : `MAJ_EXEMPLES_API=1 cargo test contract`, puis relire le diff.
+    #[test]
+    fn contract_examples_are_exactly_what_the_api_answers() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/exemples-api");
+        let h = contract_machine();
+        let started = Info { demo: false, started_at: CONTRACT_NOW - 3600.0 };
+        for (name, url) in CONTRACT_ROUTES {
+            let r = handle("GET", url, &h, &started, CONTRACT_NOW);
+            assert_eq!(r.status, 200, "{url}");
+            let mut live: Value = serde_json::from_slice(&r.body).unwrap();
+            if name == "health" {
+                live["version"] = json!("0.0.0 exemple"); // change à chaque version : seul son type compte
+            }
+            let file = dir.join(format!("{name}.json"));
+            let text = serde_json::to_string_pretty(&live).unwrap() + "\n";
+            if std::env::var_os("MAJ_EXEMPLES_API").is_some() {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(&file, &text).unwrap();
+            }
+            let saved = std::fs::read_to_string(&file).unwrap_or_default();
+            assert!(saved == text, "{} ne correspond plus à la réponse de {url} : si le changement est voulu, MAJ_EXEMPLES_API=1 cargo test contract", file.display());
+        }
+        let r = handle("GET", "/api/v1/health", &h, &started, CONTRACT_NOW);
+        assert!(serde_json::from_slice::<Value>(&r.body).unwrap()["version"].is_string());
+    }
+
     #[test]
     fn unknown_route_is_404_and_writes_are_refused() {
         let h = filled();

@@ -1,0 +1,87 @@
+{
+  "disk_levels": {
+    "bad": 90.0,
+    "warn": 80.0
+  },
+  "metrics": [
+    {
+      "decimals": 0,
+      "id": "cpu",
+      "kind": "line",
+      "label": "CPU",
+      "range": [
+        0.0,
+        100.0
+      ],
+      "unit": "%"
+    },
+    {
+      "decimals": 0,
+      "id": "ram",
+      "kind": "line",
+      "label": "RAM",
+      "range": [
+        0.0,
+        100.0
+      ],
+      "unit": "%"
+    },
+    {
+      "decimals": 0,
+      "id": "swap",
+      "kind": "line",
+      "label": "Swap",
+      "range": [
+        0.0,
+        100.0
+      ],
+      "unit": "%"
+    },
+    {
+      "decimals": 0,
+      "id": "freq",
+      "kind": "line",
+      "label": "Fréquence",
+      "range": null,
+      "unit": "MHz"
+    },
+    {
+      "decimals": 0,
+      "id": "power",
+      "kind": "line",
+      "label": "Consommation",
+      "range": null,
+      "unit": "W"
+    },
+    {
+      "decimals": 1,
+      "id": "temp",
+      "kind": "line",
+      "label": "Température",
+      "range": null,
+      "unit": "°C"
+    },
+    {
+      "decimals": 1,
+      "id": "fan",
+      "kind": "bar",
+      "label": "Ventilateur",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "unit": ""
+    },
+    {
+      "decimals": 1,
+      "id": "throttle",
+      "kind": "bar",
+      "label": "Throttling",
+      "range": [
+        0.0,
+        1.0
+      ],
+      "unit": ""
+    }
+  ]
+}
