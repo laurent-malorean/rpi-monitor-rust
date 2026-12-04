@@ -1,0 +1,12 @@
+#!/bin/sh
+# Avant chaque envoi : tous les tests et clippy sans avertissement toléré, sur la révision envoyée.
+# Bloquant : un échec annule l'envoi. Ne jamais contourner (--no-verify) pour faire passer un envoi.
+for d in /opt/homebrew/opt/rustup/bin "$HOME/.cargo/bin"; do [ -d "$d" ] && PATH="$d:$PATH"; done
+export PATH
+# Un envoi qui ne fait que supprimer une branche distante n'a rien à vérifier.
+zero=0000000000000000000000000000000000000000
+only_delete=1
+while read -r _ local_sha _ _; do [ "$local_sha" != "$zero" ] && only_delete=0; done
+[ "$only_delete" = 1 ] && exit 0
+cargo test --quiet || { echo "pre-push : tests en échec, envoi annulé"; exit 1; }
+cargo clippy --quiet --all-targets -- -D warnings || { echo "pre-push : avertissements clippy, envoi annulé"; exit 1; }
