@@ -7,6 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, Tc
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use crate::journal::{self, Incident, Level};
 use std::time::{Duration, Instant};
 
 /// Taille maximale de la ligne de requête et des en-têtes réunis.
@@ -225,6 +226,14 @@ impl HttpServer {
         let active = Arc::new(AtomicUsize::new(0));
         let flag = stop.clone();
         let accept = std::thread::Builder::new().name("http-accept".into()).spawn(move || {
+            // saturation : un événement au premier refus, un au retour à la normale (pas un par refus)
+            let mut saturated = Incident::new(1);
+            let mut spawn_failed = Incident::new(1);
+            let log = |step: Option<journal::Step>, started, recovered, level| {
+                if let Some(s) = step {
+                    journal::emit(s.event(level, "serveur", started, recovered));
+                }
+            };
             for conn in listener.incoming() {
                 if flag.load(Ordering::SeqCst) {
                     break;
@@ -235,11 +244,13 @@ impl HttpServer {
                 };
                 if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
                     active.fetch_sub(1, Ordering::SeqCst);
+                    log(saturated.failure(Instant::now()), "serveur_sature", "serveur_disponible", Level::Warn);
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
                     let _ = write_reply(&mut &stream, &error_reply(503));
                     let _ = stream.shutdown(Shutdown::Both);
                     continue;
                 }
+                log(saturated.success(Instant::now()), "serveur_sature", "serveur_disponible", Level::Warn);
                 let slot = Slot(active.clone());
                 let handler = handler.clone();
                 let spawned = std::thread::Builder::new().name("http-conn".into()).spawn(move || {
@@ -247,7 +258,10 @@ impl HttpServer {
                     serve_connection(stream, &*handler, max_body);
                 });
                 if spawned.is_err() {
+                    log(spawn_failed.failure(Instant::now()), "thread_non_demarre", "thread_redemarre", Level::Error);
                     std::thread::sleep(Duration::from_millis(10)); // la connexion est fermée, son emplacement rendu
+                } else {
+                    log(spawn_failed.success(Instant::now()), "thread_non_demarre", "thread_redemarre", Level::Error);
                 }
             }
         })?;

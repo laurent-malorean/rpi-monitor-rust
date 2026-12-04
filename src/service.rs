@@ -1,8 +1,9 @@
 //! Service permanent : collecte + serveur HTTP + sauvegarde, sans interface terminal.
 
 use crate::collector::{History, Monitor};
+use crate::journal::{self, Event, Level};
 use crate::sensors::Sensors;
-use crate::server::{self, auth, config::Config, Running};
+use crate::server::{self, api::VERSION, auth, config::Config, Running};
 use crate::snapshot::{self, Saver};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -26,9 +27,10 @@ impl Service {
         let mut history = History::new();
         if let Some(dir) = &config.data_dir {
             match snapshot::load(&mut history, dir) {
-                Ok(true) => eprintln!("historique restauré depuis {}", dir.display()),
+                Ok(true) => journal::emit(Event::new(Level::Info, "historique", "historique_restaure")),
                 Ok(false) => {}
-                Err(e) => eprintln!("{e}"), // une sauvegarde illisible n'empêche pas de démarrer
+                // une sauvegarde illisible n'empêche pas de démarrer ; le chemin n'est pas journalisé
+                Err(_) => journal::emit(Event::new(Level::Warn, "historique", "historique_illisible")),
             }
         }
         let monitor = Monitor::start_with(sensors, history);
@@ -40,6 +42,15 @@ impl Service {
             }
         };
         let saver = config.data_dir.clone().map(|dir| Saver::start(monitor.history(), dir, SAVE_EVERY));
+        let mut parts = VERSION.split(' ');
+        journal::emit(
+            Event::new(Level::Info, "service", "service_demarre")
+                .with("version", parts.next().unwrap_or("inconnue"))
+                .with("commit", parts.next().unwrap_or("inconnu"))
+                .with("adresse", server.addr())
+                .with("mode", if config.demo { "demo" } else { "reel" })
+                .with("authentification", if config.no_auth { "desactivee" } else { "active" }),
+        );
         Ok(Self { monitor, server, saver })
     }
 
@@ -49,10 +60,12 @@ impl Service {
 
     /// Arrêt propre : plus de requêtes, fin de la collecte, puis dernière sauvegarde.
     pub fn stop(self) {
+        let addr = self.addr();
         self.server.stop();
         self.monitor.stop();
         if let Some(s) = self.saver {
             s.stop();
         }
+        journal::emit(Event::new(Level::Info, "service", "service_arrete").with("adresse", addr));
     }
 }

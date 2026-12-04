@@ -8,7 +8,8 @@ use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use crate::journal::{self, Event, Incident, Level};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const FILE: &str = "history.json";
 const VERSION: u64 = 2; // 2 : ajout de la charge par cœur
@@ -31,7 +32,10 @@ fn points(rows: &Value) -> Option<Vec<Point>> {
         .collect()
 }
 
-fn write(data: &Data, cores: &Cores, dir: &Path) -> Result<(), String> {
+/// Échec d'écriture : type d'erreur système (pour le journal) et message complet (pour la route de santé).
+type WriteError = (std::io::ErrorKind, String);
+
+fn write(data: &Data, cores: &Cores, dir: &Path) -> Result<(), WriteError> {
     let mut series = serde_json::Map::new();
     for (key, pts) in data {
         series.insert(key.id().into(), rows(pts));
@@ -40,7 +44,7 @@ fn write(data: &Data, cores: &Cores, dir: &Path) -> Result<(), String> {
     let saved_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let text = json!({ "version": VERSION, "saved_at": saved_at, "series": series, "cpu_cores": cpu_cores }).to_string();
     let (tmp, dest) = (dir.join(format!("{FILE}.tmp")), dir.join(FILE));
-    let io = |e: std::io::Error| format!("sauvegarde impossible dans {} : {e}", dir.display());
+    let io = |e: std::io::Error| (e.kind(), format!("sauvegarde impossible dans {} : {e}", dir.display()));
     if let Err(e) = write_synced(&tmp, text.as_bytes()) {
         let _ = std::fs::remove_file(&tmp); // disque plein : ne pas garder un fichier partiel qui occupe la place
         return Err(io(e));
@@ -64,7 +68,7 @@ fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Écrit l'historique long dans `dir/history.json`.
 pub fn save(history: &History, dir: &Path) -> Result<(), String> {
-    write(&history.archive_export(), &history.cores_export(), dir)
+    write(&history.archive_export(), &history.cores_export(), dir).map_err(|e| e.1)
 }
 
 fn parse(text: &str) -> Option<(Data, Cores)> {
@@ -109,6 +113,7 @@ pub struct Saver {
 impl Saver {
     pub fn start(history: Arc<Mutex<History>>, dir: std::path::PathBuf, every: Duration) -> Self {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let mut incident = Incident::new(1);
         let handle = std::thread::Builder::new()
             .name("snapshot".into())
             .spawn(move || loop {
@@ -118,15 +123,25 @@ impl Saver {
                     (h.archive_export(), h.cores_export())
                 };
                 let outcome = write(&data, &cores, &dir);
-                if let Err(e) = &outcome {
-                    eprintln!("{e}");
+                let step = match &outcome {
+                    Ok(()) => incident.success(Instant::now()),
+                    Err(_) => incident.failure(Instant::now()),
+                };
+                if let Some(step) = step {
+                    let mut e = step.event(Level::Error, "sauvegarde", "sauvegarde_echec", "sauvegarde_retablie");
+                    if let Err((kind, _)) = &outcome {
+                        e = e.with("cause", *kind);
+                    }
+                    journal::emit(e);
                 }
+                let outcome = outcome.map_err(|e| e.1);
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
                 history.lock().unwrap_or_else(|e| e.into_inner()).record_save(now, outcome);
                 if stopping {
                     break;
                 }
             })
+            .inspect_err(|_| journal::emit(Event::new(Level::Error, "sauvegarde", "thread_non_demarre").with("thread", "snapshot")))
             .ok();
         Self { stop_tx: Some(stop_tx), handle }
     }
@@ -274,7 +289,7 @@ mod tests {
 
     #[test]
     fn saver_reports_a_failed_save_then_its_recovery() {
-        let d = dir("report").join("later");
+        let d = dir("report").join("jeton-secret-42"); // un chemin ne doit jamais finir dans le journal
         let h = Arc::new(Mutex::new(history_with_data()));
         let saver = Saver::start(h.clone(), d.clone(), Duration::from_millis(20));
         let until = |ok: fn(&crate::collector::SaveStatus) -> bool| {
@@ -291,6 +306,10 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         assert!(until(|s| !s.failing() && s.last_ok.is_some()), "sauvegarde rétablie");
         saver.stop();
+        let lines: Vec<String> = crate::journal::recent().iter().map(|(_, e)| e.line()).collect();
+        assert!(lines.iter().any(|l| l.starts_with("ERROR sauvegarde sauvegarde_echec echecs=1 cause=NotFound")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("INFO sauvegarde sauvegarde_retablie")), "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("jeton-secret")), "{lines:?}");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Authentification : un mot de passe (lu dans un fichier) donne un cookie de session.
 
+use crate::journal::{self, Event, Level};
 use std::collections::VecDeque;
 use std::io::Read;
 use std::path::Path;
@@ -66,6 +67,13 @@ impl Auth {
         }
         if !same(candidate, password) {
             st.failures.push_back(now);
+            if st.failures.len() == MAX_FAILURES {
+                journal::emit(
+                    Event::new(Level::Warn, "authentification", "connexions_bloquees")
+                        .with("echecs", MAX_FAILURES as u64)
+                        .with("duree_s", FAILURE_WINDOW_S as u64),
+                );
+            }
             return Login::Denied;
         }
         let Ok(token) = random_token() else { return Login::Denied };
@@ -207,6 +215,17 @@ mod tests {
         }
         assert_eq!(a.login("s3cret-passphrase", 10.0), Login::TooManyAttempts);
         assert!(matches!(a.login("s3cret-passphrase", 100.0), Login::Granted(_)));
+    }
+
+    #[test]
+    fn the_lockout_is_logged_without_the_attempted_passwords() {
+        let a = auth();
+        for i in 0..MAX_FAILURES + 3 {
+            a.login("mot-de-passe-piege", 5000.0 + i as f64);
+        }
+        let lines: Vec<String> = crate::journal::recent().iter().map(|(_, e)| e.line()).collect();
+        assert!(lines.contains(&"WARN authentification connexions_bloquees echecs=5 duree_s=60".to_string()), "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("piege") && !l.contains("s3cret")), "{lines:?}");
     }
 
     #[test]

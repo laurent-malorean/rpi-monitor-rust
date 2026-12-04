@@ -3,6 +3,7 @@
 
 use crate::archive::{Point, Series};
 use crate::history::{BucketSeries, RingBuffer, Stats};
+use crate::journal::{self, Event, Incident, Level};
 use crate::sensors::{parse_throttled, DiskUsage, FanReading, ProcessRam, Sensors, Throttle};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -345,12 +346,68 @@ fn now_s() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
+/// Échecs consécutifs avant de déclarer un capteur indisponible (une lecture ratée isolée n'est pas un incident).
+const SENSOR_FAILURES: u64 = 3;
+
+/// Surveille la disponibilité des capteurs pour le journal. Un capteur jamais mesuré depuis le lancement
+/// est du matériel absent (pas d'incident) ; un capteur déjà mesuré qui ne répond plus en est un.
+pub struct SensorWatch {
+    seen: [bool; 8],
+    incidents: [Incident; 8],
+}
+
+impl Default for SensorWatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SensorWatch {
+    pub fn new() -> Self {
+        Self { seen: [false; 8], incidents: std::array::from_fn(|_| Incident::new(SENSOR_FAILURES)) }
+    }
+
+    fn observe(&mut self, key: Key, measured: bool, now: Instant) -> Option<Event> {
+        let i = key.index();
+        let step = if measured {
+            self.seen[i] = true;
+            self.incidents[i].success(now)
+        } else if self.seen[i] {
+            self.incidents[i].failure(now)
+        } else {
+            None
+        }?;
+        Some(step.event(Level::Warn, "collecteur", "capteur_indisponible", "capteur_retabli").with("capteur", key.id()))
+    }
+
+    pub fn slow(&mut self, r: &Readings, now: Instant) -> Vec<Event> {
+        [
+            (Key::Cpu, r.cpu.is_some()),
+            (Key::Freq, r.freq.is_some()),
+            (Key::Power, r.power.is_some()),
+            (Key::Ram, r.ram.is_some()),
+            (Key::Swap, r.swap.is_some()),
+            (Key::Temp, r.temp.is_some()),
+            (Key::Throttle, r.throttle.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(k, m)| self.observe(k, m, now))
+        .collect()
+    }
+
+    pub fn fast(&mut self, fan: Option<FanReading>, now: Instant) -> Vec<Event> {
+        self.observe(Key::Fan, fan.and_then(|f| f.active()).is_some(), now).into_iter().collect()
+    }
+}
+
 fn run(mut sensors: Box<dyn Sensors>, history: Arc<Mutex<History>>, stop: Receiver<()>) {
     let start = Instant::now();
     let mut tick: u32 = 0;
+    let mut watch = SensorWatch::new();
     loop {
         let ts = now_s();
         let fan = safe(|| sensors.fan());
+        watch.fast(fan, Instant::now()).into_iter().for_each(journal::emit);
         lock(&history).record_fast(ts, fan);
         if tick.is_multiple_of(SLOW_EVERY) {
             let r = Readings {
@@ -363,6 +420,7 @@ fn run(mut sensors: Box<dyn Sensors>, history: Arc<Mutex<History>>, stop: Receiv
                 throttle: safe(|| sensors.throttled()).map(parse_throttled),
                 cores: catch_unwind(AssertUnwindSafe(|| sensors.cpu_cores_percent())).unwrap_or_default(),
             };
+            watch.slow(&r, Instant::now()).into_iter().for_each(journal::emit);
             lock(&history).record_slow(ts, &r);
         }
         if tick.is_multiple_of(TOP_EVERY) {
@@ -746,5 +804,42 @@ mod tests {
         assert_eq!(h.cores_snapshot()[0].len(), HISTORY_S);
         h.reset();
         assert!(h.cores_snapshot().iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn a_sensor_that_stops_answering_is_logged_once_then_its_recovery() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let mut w = SensorWatch::new();
+        let cpu = |v: Option<f64>| Readings { cpu: v, ..Default::default() };
+        assert!(w.slow(&cpu(Some(5.0)), at(0)).is_empty());
+        assert!(w.slow(&cpu(None), at(1)).is_empty());
+        assert!(w.slow(&cpu(None), at(2)).is_empty());
+        let started = w.slow(&cpu(None), at(3));
+        assert_eq!(started.iter().map(Event::line).collect::<Vec<_>>(), ["WARN collecteur capteur_indisponible echecs=3 capteur=cpu"]);
+        assert!(w.slow(&cpu(None), at(4)).is_empty(), "pas de répétition");
+        let back = w.slow(&cpu(Some(6.0)), at(9));
+        assert_eq!(back.iter().map(Event::line).collect::<Vec<_>>(), ["INFO collecteur capteur_retabli echecs=4 duree_s=8 capteur=cpu"]);
+    }
+
+    #[test]
+    fn a_sensor_never_measured_is_absent_hardware_not_an_incident() {
+        let t = Instant::now();
+        let mut w = SensorWatch::new();
+        for s in 0..10 {
+            assert!(w.slow(&Readings::default(), t + Duration::from_secs(s)).is_empty());
+            assert!(w.fast(None, t + Duration::from_secs(s)).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_fan_is_watched_too() {
+        let t = Instant::now();
+        let mut w = SensorWatch::new();
+        let on = Some(FanReading { state: Some(1), pwm: None, rpm: None });
+        assert!(w.fast(on, t).is_empty());
+        let evs: Vec<Event> = (1..=3).flat_map(|s| w.fast(None, t + Duration::from_secs(s))).collect();
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].field("capteur"), Some(&crate::journal::Value::Id("fan")));
     }
 }

@@ -57,6 +57,7 @@ fn serve(opts: ServeOptions) -> ExitCode {
         eprintln!("gestion des signaux impossible : {e}");
         return ExitCode::FAILURE;
     }
+    rpimon::journal::to_stderr(true); // événements techniques sur stderr, recueillis par journald
     let service = match Service::start(&config, make_sensors(config.demo)) {
         Ok(s) => s,
         Err(e) => {
@@ -64,12 +65,10 @@ fn serve(opts: ServeOptions) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    eprintln!("rpi-monitor : à l'écoute sur http://{}{}", service.addr(), if config.demo { " (mode démo)" } else { "" });
     if config.no_auth {
         eprintln!("rpi-monitor : ATTENTION, authentification désactivée (--no-auth)");
     }
     let _ = rx.recv();
-    eprintln!("rpi-monitor : arrêt en cours");
     service.stop();
     ExitCode::SUCCESS
 }

@@ -202,13 +202,21 @@ fn a_client_dribbling_bytes_is_cut_at_the_overall_deadline() {
 fn too_many_connections_get_503_instead_of_exhausting_the_service() {
     let m = Monitor::start(Box::new(DemoSensors::new(1)));
     let srv = start(&m, None);
-    let _held: Vec<TcpStream> = (0..server::MAX_CONNECTIONS).map(|_| TcpStream::connect(srv.addr()).unwrap()).collect();
+    let held: Vec<TcpStream> = (0..server::MAX_CONNECTIONS).map(|_| TcpStream::connect(srv.addr()).unwrap()).collect();
     std::thread::sleep(Duration::from_millis(200));
     let t = Instant::now();
     let resp = raw(srv.addr(), b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n");
     assert!(resp.starts_with("HTTP/1.1 503"), "{resp}");
     assert!(t.elapsed() < Duration::from_secs(2));
+    // retour à la normale : les connexions libérées, le service répond et le journal le dit
+    drop(held);
+    std::thread::sleep(Duration::from_millis(300));
+    let resp = raw(srv.addr(), b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
     srv.stop();
+    let lines: Vec<String> = rpimon::journal::recent().iter().map(|(_, e)| e.line()).collect();
+    assert!(lines.iter().any(|l| l.starts_with("WARN serveur serveur_sature echecs=1")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("INFO serveur serveur_disponible echecs=1")), "{lines:?}");
 }
 
 #[test]

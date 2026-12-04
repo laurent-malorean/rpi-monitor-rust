@@ -94,6 +94,8 @@ Priorité : défaut < variable d'environnement < option. Un port invalide ou occ
 
 **Sécurité** : le service n'écoute que sur `127.0.0.1` par défaut ; un tunnel de votre choix permet l'accès hors du réseau local (le service ne dépend d'aucun tunnel en particulier). Comme un tunnel rend le service public, un **mot de passe est obligatoire** (le démarrage est refusé sans fichier `password`, sauf `--no-auth` explicite) : cookie de session aléatoire de 30 jours, 5 échecs par minute au maximum.
 
+**Journal** : le service écrit ses événements techniques (démarrage, arrêt, capteur qui ne répond plus, sauvegarde en échec, serveur saturé, connexions bloquées, et chaque retour à la normale) sur une ligne `clé=valeur`, lisible avec `journalctl -u rpi-monitor`. Une panne qui dure donne un début, un rappel par heure et une fin, jamais une ligne par échec ; aucun secret ni chemin n'y figure. Détail : [docs/observabilite.md](docs/observabilite.md).
+
 ### API
 
 JSON, lecture seule, protégée par la session (sauf `health`) :
@@ -168,7 +170,7 @@ Pour ajouter une métrique : une méthode dans `Sensors`, une série dans `Histo
 
 ## État du projet
 
-- Plus de 260 tests automatiques, qui ne nécessitent aucun Raspberry Pi (les lectures `/sys` et `/proc` sont testées sur des arbres de fichiers simulés ; le serveur est testé avec de vraies sockets sur un port éphémère ; la logique de l’interface Web est testée avec Node si présent, y compris l’affichage des mêmes exemples de réponses que le service vérifie ; les lectures sont aussi soumises à des données abîmées ou aléatoires).
+- Plus de 300 tests automatiques, qui ne nécessitent aucun Raspberry Pi (les lectures `/sys` et `/proc` sont testées sur des arbres de fichiers simulés ; le serveur est testé avec de vraies sockets sur un port éphémère ; la logique de l’interface Web est testée avec Node si présent, y compris l’affichage des mêmes exemples de réponses que le service vérifie ; les lectures sont aussi soumises à des données abîmées ou aléatoires).
 - Le mode démo a été vérifié dans un vrai terminal sur Mac, et la compilation croisée pour le Pi fonctionne.
 - Le service et l'interface Web tournent sur un vrai Raspberry Pi 5 (capture ci-dessus) ; ils ont aussi été vérifiés sur Mac en mode démo (navigateur ordinateur et téléphone, perte de connexion, arrêt par SIGTERM).
 - **À valider** : l'exécution complète sur un vrai Raspberry Pi 5 (chemins sysfs, `vcgencmd`, service systemd), la mesure de la consommation CPU / RAM / disque du service, et la comparaison de performances avec la version Python (mémoire, CPU, démarrage).
@@ -183,4 +185,5 @@ Pour ajouter une métrique : une méthode dans `Sensors`, une série dans `Histo
 - [docs/design-system.md](docs/design-system.md) : palette, niveaux d’alerte, composants de l’interface et règles d’affichage des indicateurs.
 - [docs/travail-en-branches.md](docs/travail-en-branches.md) : une branche et un dossier de travail (`git worktree`) par tâche.
 - [docs/architecture.md](docs/architecture.md) : architecture du moteur, de l'API et de la sécurité.
+- [docs/observabilite.md](docs/observabilite.md) : journal technique du service (format, catalogue des événements, confidentialité).
 - [docs/tests-de-mutation.md](docs/tests-de-mutation.md) : efficacité des tests sur les parties critiques, cas non détectés et leur traitement.

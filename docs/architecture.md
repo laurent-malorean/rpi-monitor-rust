@@ -55,6 +55,8 @@ Le service écoute sur 127.0.0.1 par défaut ; un tunnel le publie. Derrière un
 
 Un capteur en échec ou qui panique donne `None` ; le serveur répond depuis la mémoire ; les écritures disque sont dans un thread séparé. Serveur HTTP maison (`server/http.rs`, bibliothèque standard) : un thread par connexion, une requête par connexion, délai global de 5 s par requête, 32 connexions simultanées au plus (au-delà, 503 immédiat) ; un client lent ou muet ne bloque jamais les autres.
 
+Le service tient un journal technique (`src/journal.rs`) : événements à nom stable sur stderr pour journald, incidents dédoublonnés (début, rappel horaire, fin), 50 derniers gardés en mémoire. Voir [observabilite.md](observabilite.md).
+
 ## Déploiement
 
 `scripts/build-pi.sh` (aussi lancé par le hook `post-commit`) remplit `dist/` : le binaire ARM64, l'unité systemd (un modèle) et `install-service.sh`. Le script, lancé sur le Pi dans le dossier où l'on a copié ces fichiers, génère l'unité avec ce dossier et son propriétaire, et démarre le service : binaire, `password` et `history.json` restent dans ce seul dossier. Le tunnel pour l'accès distant est au choix de l'utilisateur et hors du service. Voir [deploy-linux.md](deploy-linux.md).

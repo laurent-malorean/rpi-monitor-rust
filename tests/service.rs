@@ -125,3 +125,31 @@ fn busy_port_is_reported_and_leaves_nothing_running() {
     first.stop();
     let _ = Key::Cpu;
 }
+
+fn journal_lines() -> Vec<String> {
+    rpimon::journal::recent().iter().map(|(_, e)| e.line()).collect()
+}
+
+#[test]
+fn start_restore_and_stop_are_logged_with_stable_names() {
+    let d = dir("journal-ok");
+    seeded(&d);
+    let svc = Service::start(&config(Some(&d)), Box::new(DemoSensors::new(1))).unwrap();
+    let port = svc.addr().port();
+    svc.stop();
+    let lines = journal_lines();
+    assert!(lines.iter().any(|l| l == "INFO historique historique_restaure"), "{lines:?}");
+    let started = format!("adresse=127.0.0.1:{port} mode=demo authentification=desactivee");
+    assert!(lines.iter().any(|l| l.starts_with("INFO service service_demarre version=") && l.ends_with(&started)), "{lines:?}");
+    assert!(lines.iter().any(|l| l == &format!("INFO service service_arrete adresse=127.0.0.1:{port}")), "{lines:?}");
+}
+
+#[test]
+fn an_unreadable_snapshot_is_logged_as_a_warning_without_its_path() {
+    let d = dir("journal-chemin-prive");
+    std::fs::write(d.join(snapshot::FILE), "garbage").unwrap();
+    Service::start(&config(Some(&d)), Box::new(DemoSensors::new(1))).unwrap().stop();
+    let lines = journal_lines();
+    assert!(lines.iter().any(|l| l == "WARN historique historique_illisible"), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains("chemin-prive")), "{lines:?}");
+}
