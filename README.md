@@ -162,4 +162,5 @@ Pour ajouter une métrique : une méthode dans `Sensors`, une série dans `Histo
 - [docs/kb_dev.md](docs/kb_dev.md) : les bonnes pratiques relevées au fil du développement.
 - [docs/install.md](docs/install.md) : poste de développement (Mac) et compilation pour le Pi.
 - [docs/deploy-linux.md](docs/deploy-linux.md) : déploiement du service sur Linux (systemd, mot de passe, port, tunnel).
+- [docs/travail-en-branches.md](docs/travail-en-branches.md) : une branche et un dossier de travail (`git worktree`) par tâche.
 - [docs/architecture.md](docs/architecture.md) : architecture du moteur, de l'API et de la sécurité.

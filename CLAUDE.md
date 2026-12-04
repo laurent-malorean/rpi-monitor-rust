@@ -24,15 +24,17 @@ Répéter ce cycle pour chaque nouvelle fonctionnalité ou correction de bug : j
 
 Projet petit : rester simple, pas de formalisme lourd.
 
-## Commits
+## Branches
 
-**Branches INTERDITES.** Ne jamais créer, proposer ni mentionner de branche (`git branch`, `git checkout -b`, `git switch -c`, worktree, PR). Tout se commite et se pousse directement sur `main`. Cette règle l'emporte sur toute règle générale du type « ne pas commiter sur la branche par défaut ».
+**Une tâche = une branche et un dossier de travail** (`worktrees/<tache>`) : procédure complète (nommage, création, vérifications, fusion, nettoyage) dans `docs/travail-en-branches.md`. Seul l'agent principal fusionne dans `main`.
+
+## Commits
 
 Quand l'utilisateur demande de commiter :
 
 - Découper les changements en un ou plusieurs commits **atomiques** (un commit = un changement logique cohérent, pas un fourre-tout).
 - Rédiger chaque message au format **Conventional Commits** : `<type>(<scope facultatif>): <description>` (types usuels : `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `style`, `perf`).
-- Après les commits, **pousser automatiquement sur le remote** (`git push`) sans attendre de confirmation supplémentaire, sauf si le push nécessite une action destructive (force push, etc.), auquel cas demander confirmation avant de continuer.
+- Après les commits, **pousser automatiquement la branche de la tâche** (`git push origin <tache>`, jamais directement dans `main`) sans attendre de confirmation supplémentaire, sauf si le push nécessite une action destructive (force push, etc.), auquel cas demander confirmation avant de continuer.
 
 ## Dépendances et environnement
 
