@@ -16,9 +16,13 @@ pub fn parse_df(text: &str) -> Vec<DiskUsage> {
         if f.len() < 6 || !f[0].starts_with("/dev/") || f[0].starts_with("/dev/loop") || seen.contains(&f[0]) {
             continue;
         }
-        let (Ok(total), Ok(used)) = (f[1].parse::<f64>(), f[2].parse::<f64>()) else { continue };
+        // tailles entières en Kio : « NaN », négatif ou occupation au-delà de la taille = ligne illisible
+        let (Ok(total), Ok(used)) = (f[1].parse::<u64>(), f[2].parse::<u64>()) else { continue };
+        if used > total {
+            continue;
+        }
         seen.push(f[0]);
-        out.push(DiskUsage { mount: f[5..].join(" "), total_mb: total / 1024.0, used_mb: used / 1024.0 });
+        out.push(DiskUsage { mount: f[5..].join(" "), total_mb: total as f64 / 1024.0, used_mb: used as f64 / 1024.0 });
     }
     out
 }
@@ -30,7 +34,8 @@ pub fn parse_pmic_power(text: &str) -> Option<f64> {
         let Some((lhs, rhs)) = line.split_once('=') else { continue };
         let mut tok = lhs.split_whitespace();
         let (Some(name), Some(kind)) = (tok.next(), tok.next()) else { continue };
-        let Ok(v) = rhs.trim().trim_end_matches(['A', 'V']).parse::<f64>() else { continue };
+        // mesure illisible, infinie ou négative : rail ignoré
+        let Some(v) = rhs.trim().trim_end_matches(['A', 'V']).parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0) else { continue };
         if let (Some(rail), true) = (name.strip_suffix("_A"), kind.starts_with("current(")) {
             amps.insert(rail.to_string(), v);
         } else if let (Some(rail), true) = (name.strip_suffix("_V"), kind.starts_with("volt(")) {
@@ -45,9 +50,14 @@ fn read_str(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }
 
-/// Valeur (kB) d'un champ de `/proc/meminfo`.
+/// Valeur (kB) d'un champ de `/proc/meminfo` : un entier, sinon illisible (jamais « NaN » ni infini).
 fn meminfo_field(text: &str, name: &str) -> Option<f64> {
-    text.lines().find(|l| l.starts_with(name))?.split_whitespace().nth(1)?.parse().ok()
+    text.lines().find(|l| l.starts_with(name))?.split_whitespace().nth(1)?.parse::<u64>().ok().map(|v| v as f64)
+}
+
+/// Part utilisée (%) d'un total dont `free` est libre ; plus de libre que de total = incohérent, indisponible.
+fn used_percent(total: f64, free: f64) -> Option<f64> {
+    (total > 0.0 && free <= total).then(|| (total - free) / total * 100.0)
 }
 
 fn read_int(path: &Path) -> Option<i64> {
@@ -84,6 +94,16 @@ fn find_throttle_file(platform: &Path) -> Option<PathBuf> {
         .map(|d| d.join("get_throttled"))
         .chain(first.iter().flat_map(|d| level(d)).map(|d| d.join("get_throttled")))
         .find(|f| f.is_file())
+}
+
+/// (total, inactif = idle + iowait) d'une ligne `cpu…` de /proc/stat ; compteurs trop grands
+/// pour s'additionner sans débordement : illisible.
+fn cpu_times(line: &str) -> Option<(u64, u64)> {
+    let v: Vec<u64> = line.split_whitespace().skip(1).take(8).filter_map(|x| x.parse().ok()).collect();
+    if v.len() < 5 {
+        return None;
+    }
+    Some((v.iter().try_fold(0u64, |acc, x| acc.checked_add(*x))?, v[3].checked_add(v[4])?))
 }
 
 fn parse_int_auto(raw: &str) -> Option<u32> {
@@ -138,11 +158,7 @@ impl LinuxSensors {
     fn read_cpu_times(&self) -> Option<(u64, u64)> {
         let text = fs::read_to_string(self.proc.join("stat")).ok()?;
         let line = text.lines().find(|l| l.starts_with("cpu "))?;
-        let v: Vec<u64> = line.split_whitespace().skip(1).take(8).filter_map(|x| x.parse().ok()).collect();
-        if v.len() < 5 {
-            return None;
-        }
-        Some((v.iter().sum(), v[3] + v[4])) // idle + iowait
+        cpu_times(line)
     }
 
     /// (total, inactif) de chaque ligne `cpuN` de /proc/stat, dans l'ordre.
@@ -150,10 +166,7 @@ impl LinuxSensors {
         let Ok(text) = fs::read_to_string(self.proc.join("stat")) else { return vec![] };
         text.lines()
             .filter(|l| l.strip_prefix("cpu").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())))
-            .filter_map(|l| {
-                let v: Vec<u64> = l.split_whitespace().skip(1).take(8).filter_map(|x| x.parse().ok()).collect();
-                (v.len() >= 5).then(|| (v.iter().sum(), v[3] + v[4]))
-            })
+            .filter_map(cpu_times)
             .collect()
     }
 
@@ -204,13 +217,13 @@ impl Sensors for LinuxSensors {
     fn ram_percent(&mut self) -> Option<f64> {
         let text = fs::read_to_string(self.proc.join("meminfo")).ok()?;
         let (total, avail) = (meminfo_field(&text, "MemTotal:")?, meminfo_field(&text, "MemAvailable:")?);
-        (total > 0.0).then(|| (total - avail) / total * 100.0)
+        used_percent(total, avail)
     }
 
     fn swap_percent(&mut self) -> Option<f64> {
         let text = fs::read_to_string(self.proc.join("meminfo")).ok()?;
         let (total, free) = (meminfo_field(&text, "SwapTotal:")?, meminfo_field(&text, "SwapFree:")?);
-        (total > 0.0).then(|| (total - free) / total * 100.0)
+        used_percent(total, free)
     }
 
     fn disks(&mut self) -> Vec<DiskUsage> {
@@ -324,6 +337,49 @@ mod tests {
         assert_eq!(s.temperature_c(), Some(48.25));
         let f = s.fan().unwrap();
         assert_eq!((f.state, f.pwm, f.rpm, f.active()), (Some(1), Some(75), Some(1700), Some(true)));
+    }
+
+    #[test]
+    fn df_lines_with_non_numeric_or_impossible_sizes_are_ignored() {
+        // cas trouvés par les tests de données abîmées (tests/donnees_abimees.rs)
+        let head = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
+        for bad in ["/dev/sda1 NaN 10 0 0% /", "/dev/sda1 inf 10 0 0% /", "/dev/sda1 100 -5 0 0% /", "/dev/sda1 100 1e309 0 0% /", "/dev/sda1 100 200 0 200% /"] {
+            assert!(parse_df(&format!("{head}{bad}\n")).is_empty(), "{bad}");
+        }
+        assert_eq!(parse_df(&format!("{head}/dev/sda1 100 100 0 100% /\n")).len(), 1, "disque plein : valable");
+    }
+
+    #[test]
+    fn memory_with_more_free_than_total_is_unavailable() {
+        // cas trouvé par les tests de données abîmées : -98 % de swap
+        let d = tmpdir("mem-impossible");
+        write(&d.join("meminfo"), "MemTotal: 1000 kB\nMemAvailable: 2000 kB\nSwapTotal: 1000 kB\nSwapFree: 5000 kB\n");
+        let mut s = LinuxSensors::with_roots(&d, &d);
+        assert_eq!((s.ram_percent(), s.swap_percent()), (None, None));
+        write(&d.join("meminfo"), "MemTotal: NaN kB\nMemAvailable: 1 kB\nSwapTotal: inf kB\nSwapFree: 1 kB\n");
+        assert_eq!((s.ram_percent(), s.swap_percent()), (None, None));
+    }
+
+    #[test]
+    fn cpu_counters_too_large_to_add_up_are_unavailable() {
+        // cas trouvé par les tests de données abîmées : débordement de la somme des compteurs
+        let d = tmpdir("cpu-overflow");
+        let big = u64::MAX;
+        write(&d.join("stat"), &format!("cpu  {big} {big} 1 1 1 0 0 0\ncpu0 {big} {big} 1 1 1 0 0 0\n"));
+        let mut s = LinuxSensors::with_roots(&d, &d);
+        assert_eq!(s.cpu_percent(), None);
+        assert_eq!(s.cpu_percent(), None);
+        assert_eq!(s.cpu_cores_percent(), Vec::<Option<f64>>::new());
+    }
+
+    #[test]
+    fn pmic_rails_with_infinite_or_negative_values_are_ignored() {
+        // cas trouvé par les tests de données abîmées : consommation infinie
+        let ok = "  EXT5V_A current(0)=1.00000000A\n  EXT5V_V volt(8)=5.00000000V\n";
+        for bad in ["inf", "NaN", "-2.0", "1e309"] {
+            let text = format!("{ok}  VDD_CORE_A current(7)=2.0A\n  VDD_CORE_V volt(15)={bad}V\n");
+            assert_eq!(parse_pmic_power(&text), Some(5.0), "{bad}");
+        }
     }
 
     #[test]
