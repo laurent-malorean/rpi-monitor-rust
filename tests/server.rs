@@ -148,3 +148,77 @@ fn csp_allows_only_the_nonce_inline_script_on_the_index_page() {
     assert!(!other.to_lowercase().contains("nonce-"), "pas de nonce sur les autres fichiers");
     srv.stop();
 }
+
+/// Connexion brute : envoie `raw` tel quel et lit la réponse jusqu'à la fermeture (5 s au plus).
+fn raw(addr: SocketAddr, raw: &[u8]) -> String {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(raw).unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[test]
+fn a_silent_client_is_disconnected_after_the_timeout() {
+    let m = Monitor::start(Box::new(DemoSensors::new(1)));
+    let srv = start(&m, None);
+    let mut s = TcpStream::connect(srv.addr()).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let t = Instant::now();
+    let mut buf = Vec::new();
+    let _ = s.read_to_end(&mut buf); // le serveur doit fermer : un client muet ne garde pas sa place
+    let waited = t.elapsed();
+    assert!(waited >= Duration::from_secs(4) && waited < Duration::from_secs(8), "fermeture après {waited:?}");
+    srv.stop();
+}
+
+#[test]
+fn a_client_dribbling_bytes_is_cut_at_the_overall_deadline() {
+    let m = Monitor::start(Box::new(DemoSensors::new(1)));
+    let srv = start(&m, None);
+    let mut s = TcpStream::connect(srv.addr()).unwrap();
+    let t = Instant::now();
+    // un octet par seconde : jamais assez lent pour un délai par lecture, mais la requête entière a un délai
+    let mut closed = false;
+    for b in b"GET /api/v1/health HTTP/1.1\r\nX-Lent: aaaaaaaaaaaa" {
+        if s.write_all(&[*b]).is_err() {
+            closed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        if t.elapsed() > Duration::from_secs(9) {
+            break;
+        }
+    }
+    let mut buf = [0u8; 64];
+    let _ = s.set_read_timeout(Some(Duration::from_secs(1))); // échoue sur une socket déjà fermée par le serveur (macOS)
+    closed = closed || matches!(s.read(&mut buf), Ok(0) | Err(_));
+    assert!(closed && t.elapsed() < Duration::from_secs(9), "client lent toujours servi après {:?}", t.elapsed());
+    srv.stop();
+}
+
+#[test]
+fn too_many_connections_get_503_instead_of_exhausting_the_service() {
+    let m = Monitor::start(Box::new(DemoSensors::new(1)));
+    let srv = start(&m, None);
+    let _held: Vec<TcpStream> = (0..server::MAX_CONNECTIONS).map(|_| TcpStream::connect(srv.addr()).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(200));
+    let t = Instant::now();
+    let resp = raw(srv.addr(), b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(resp.starts_with("HTTP/1.1 503"), "{resp}");
+    assert!(t.elapsed() < Duration::from_secs(2));
+    srv.stop();
+}
+
+#[test]
+fn malformed_requests_get_400_and_oversized_heads_431() {
+    let m = Monitor::start(Box::new(DemoSensors::new(1)));
+    let srv = start(&m, None);
+    assert!(raw(srv.addr(), b"n'importe quoi\r\n\r\n").starts_with("HTTP/1.1 400"));
+    let mut big = b"GET / HTTP/1.1\r\nX-Gros: ".to_vec();
+    big.extend(std::iter::repeat_n(b'a', 20_000));
+    big.extend(b"\r\n\r\n");
+    assert!(raw(srv.addr(), &big).starts_with("HTTP/1.1 431"));
+    srv.stop();
+}

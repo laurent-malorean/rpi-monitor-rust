@@ -3,19 +3,19 @@
 pub mod api;
 pub mod auth;
 pub mod config;
+pub mod http;
+
+pub use http::MAX_CONNECTIONS;
 
 use crate::collector::History;
 use api::{Info, Response};
 use auth::{Auth, Login};
 use serde_json::json;
 use config::Config;
-use std::io::Read;
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::{SocketAddr, TcpListener};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tiny_http::{Header, Server};
+use std::time::{SystemTime, UNIX_EPOCH};
+use http::{HttpServer, RawRequest, Reply};
 
 const INDEX_HTML: &str = include_str!("../../web/index.html");
 const STYLES_CSS: &str = include_str!("../../web/styles.css");
@@ -102,15 +102,8 @@ pub fn route(shared: &Shared, req: &Request, now: f64) -> Response {
     }
 }
 
-const WORKERS: usize = 4;
-const POLL: Duration = Duration::from_millis(100);
-
 fn now_s() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
-fn header(name: &str, value: &str) -> Option<Header> {
-    Header::from_bytes(name.as_bytes(), value.as_bytes()).ok()
 }
 
 fn csp(nonce: Option<&str>) -> String {
@@ -118,61 +111,39 @@ fn csp(nonce: Option<&str>) -> String {
     format!("default-src 'self';{script} style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 }
 
-fn request_header(request: &tiny_http::Request, name: &'static str) -> Option<String> {
-    request.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_string())
-}
-
-fn serve_one(shared: &Shared, mut request: tiny_http::Request) {
-    let (cookie, forwarded) = (request_header(&request, "Cookie"), request_header(&request, "X-Forwarded-Proto"));
-    let mut body = Vec::new();
-    let _ = request.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut body);
-    let method = request.method().as_str().to_string();
-    let url = request.url().to_string();
-    let https = forwarded.is_some_and(|f| f.eq_ignore_ascii_case("https"));
-    let r = route(shared, &Request { method: &method, url: &url, cookie: cookie.as_deref(), body: &body, https }, now_s());
-
-    let mut resp = tiny_http::Response::from_data(r.body).with_status_code(r.status);
+/// Traduit une requête reçue en réponse complète (routage, en-têtes de sécurité).
+fn serve_one(shared: &Shared, request: &RawRequest) -> Reply {
+    let https = request.header("X-Forwarded-Proto").is_some_and(|f| f.eq_ignore_ascii_case("https"));
+    let req = Request { method: &request.method, url: &request.target, cookie: request.header("Cookie"), body: &request.body, https };
+    let r = route(shared, &req, now_s());
     let cache = if r.content_type.starts_with("application/") { "no-store" } else { "no-cache" };
     let mut headers = vec![
-        header("Content-Type", r.content_type),
-        header("Cache-Control", cache),
-        header("X-Content-Type-Options", "nosniff"),
-        header("Referrer-Policy", "no-referrer"),
-        header("Content-Security-Policy", &csp(r.script_nonce.as_deref())),
+        ("Content-Type", r.content_type.to_string()),
+        ("Cache-Control", cache.to_string()),
+        ("X-Content-Type-Options", "nosniff".to_string()),
+        ("Referrer-Policy", "no-referrer".to_string()),
+        ("Content-Security-Policy", csp(r.script_nonce.as_deref())),
     ];
-    if let Some(c) = &r.set_cookie {
-        headers.push(header("Set-Cookie", c));
+    if let Some(c) = r.set_cookie {
+        headers.push(("Set-Cookie", c));
     }
-    for h in headers.into_iter().flatten() {
-        resp.add_header(h);
-    }
-    let _ = request.respond(resp);
+    Reply { status: r.status, headers, body: r.body }
 }
 
 /// Serveur HTTP en fonctionnement ; arrêté par `stop`.
 pub struct Running {
-    addr: SocketAddr,
-    stop: Arc<AtomicBool>,
-    workers: Vec<JoinHandle<()>>,
+    http: HttpServer,
 }
 
 impl Running {
     pub fn addr(&self) -> SocketAddr {
-        self.addr
+        self.http.addr()
     }
 
-    /// Arrête les workers puis attend que le port soit réellement libéré (2 s au plus) :
-    /// le thread d'acceptation de tiny_http se ferme avec un léger retard, et un redémarrage
-    /// immédiat du service (systemd) ne doit pas trouver « port déjà utilisé ».
+    /// Arrête l'acceptation et libère le port aussitôt : un redémarrage immédiat du service (systemd)
+    /// ne trouve pas « port déjà utilisé ». Les connexions en cours se terminent seules (délai borné).
     pub fn stop(self) {
-        self.stop.store(true, Ordering::SeqCst);
-        for w in self.workers {
-            let _ = w.join();
-        }
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline && TcpStream::connect_timeout(&self.addr, Duration::from_millis(100)).is_ok() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        self.http.stop();
     }
 }
 
@@ -191,32 +162,14 @@ fn bind_error(addr: SocketAddr, e: &std::io::Error) -> String {
 /// Démarre le serveur. `password` : `None` désactive l'authentification.
 pub fn start(config: &Config, history: Arc<Mutex<History>>, password: Option<String>) -> Result<Running, String> {
     let listener = TcpListener::bind(config.addr).map_err(|e| bind_error(config.addr, &e))?;
-    let addr = listener.local_addr().map_err(|e| e.to_string())?;
-    let server = Arc::new(Server::from_listener(listener, None).map_err(|e| format!("serveur HTTP : {e}"))?);
     let shared = Arc::new(Shared {
         history,
         info: Info { demo: config.demo, started_at: now_s() },
         auth: Auth::new(password),
     });
-    let stop = Arc::new(AtomicBool::new(false));
-    let workers = (0..WORKERS)
-        .map(|i| {
-            let (server, shared, stop) = (server.clone(), shared.clone(), stop.clone());
-            std::thread::Builder::new()
-                .name(format!("http-{i}"))
-                .spawn(move || {
-                    while !stop.load(Ordering::SeqCst) {
-                        match server.recv_timeout(POLL) {
-                            Ok(Some(request)) => serve_one(&shared, request),
-                            Ok(None) => {}
-                            Err(_) => break,
-                        }
-                    }
-                })
-                .map_err(|e| e.to_string())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Running { addr, stop, workers })
+    let handler = Arc::new(move |r: &RawRequest| serve_one(&shared, r));
+    let http = HttpServer::start(listener, handler, MAX_BODY).map_err(|e| format!("serveur HTTP : {e}"))?;
+    Ok(Running { http })
 }
 
 #[cfg(test)]

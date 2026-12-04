@@ -46,7 +46,7 @@ Le service écoute sur 127.0.0.1 par défaut ; un tunnel le publie. Derrière un
 
 ## Fiabilité
 
-Un capteur en échec ou qui panique donne `None` ; le serveur répond depuis la mémoire ; les écritures disque sont dans un thread séparé. Les requêtes lentes ne bloquent que leur worker (4 threads).
+Un capteur en échec ou qui panique donne `None` ; le serveur répond depuis la mémoire ; les écritures disque sont dans un thread séparé. Serveur HTTP maison (`server/http.rs`, bibliothèque standard) : un thread par connexion, une requête par connexion, délai global de 5 s par requête, 32 connexions simultanées au plus (au-delà, 503 immédiat) ; un client lent ou muet ne bloque jamais les autres.
 
 ## Déploiement
 
