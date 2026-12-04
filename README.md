@@ -16,7 +16,7 @@ Le code produit par l'IA est donc contrôlé par ses tests et par ces règles, p
 
 ## Ce que fait l'application
 
-Huit indicateurs et deux blocs surveillés, dans cet ordre :
+Huit indicateurs et trois blocs surveillés, dans cet ordre :
 
 1. **CPU (%)** : charge globale, moyenne des cœurs (`/proc/stat`) ; la courbe montre chaque cœur.
 2. **Disques** *(bloc)* : une barre de progression par point de montage (chemin, occupé / total). Lecture de `df`, toutes les 30 s.
@@ -28,8 +28,9 @@ Huit indicateurs et deux blocs surveillés, dans cet ordre :
 8. **Température (°C)** : température du processeur.
 9. **Ventilateur** : activité par périodes de 10 s. Une activation d'une seule mesure reste visible.
 10. **Throttling** : sous-tension, fréquence bridée, throttle, limite de température. « En cours » est distingué de « survenu depuis le démarrage ».
+11. **Disponibilité** *(bloc)* : allumé depuis (durée et date du dernier démarrage du Pi), service actif depuis (un écart avec le Pi révèle une relance du moniteur), charge moyenne sur 1, 5 et 15 minutes, historique disponible depuis (plus ancienne mesure conservée, 48 h au plus). Lecture de `/proc/stat` et `/proc/loadavg`, toutes les 5 s.
 
-Les deux blocs (Disques, Top RAM) montrent l'état courant, sans courbe ni historique.
+Les trois blocs (Disques, Top RAM, Disponibilité) montrent l'état courant, sans courbe ni historique.
 
 Une mesure absente est affichée `--` (ou « indisponible » sur le Web) et n'est jamais comptée comme zéro. Collecte : ventilateur toutes les 500 ms, le reste toutes les secondes.
 
@@ -101,7 +102,7 @@ JSON, lecture seule, protégée par la session (sauf `health`) :
 |---|---|
 | `GET /api/v1/health` | santé réelle du service : opérationnel, dégradé (capteur sans nouvelle mesure depuis plus d’une minute, ou dernière sauvegarde en échec) ou inconnu (aucune mesure encore) ; détail par capteur et par sauvegarde avec une session. La page Web affiche un bandeau quand le service est dégradé |
 | `GET /api/v1/metrics` | description des indicateurs (ordre, libellé, unité, décimales, type, échelle) et seuils d’alerte des disques |
-| `GET /api/v1/metrics/current` | dernières valeurs, unités, `null` si indisponible ; `disks` (points de montage) et `top_ram` (applications) |
+| `GET /api/v1/metrics/current` | dernières valeurs, unités, `null` si indisponible ; `disks` (points de montage), `top_ram` (applications) et `uptime` (démarrage du Pi, lancement du service, charge moyenne, début de l'historique) |
 | `GET /api/v1/metrics/history?period=&key=` | courbes horodatées |
 | `GET /api/v1/metrics/stats?period=&key=` | min / max / moyenne |
 | `GET /api/v1/metrics/events?period=` | événements ventilateur et throttling |

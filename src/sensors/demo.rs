@@ -13,11 +13,14 @@ pub struct DemoSensors {
     temp: f64,
     ram: f64,
     swap: f64,
+    boot: f64, // démarrage fictif, quelques jours avant le lancement
 }
 
 impl DemoSensors {
     pub fn new(seed: u64) -> Self {
-        Self { rng: seed.max(1), tick: 0, cpu: 20.0, temp: 45.0, ram: 30.0, swap: 10.0 }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        let boot = now - (3.0 * 86_400.0 + 4.0 * 3600.0 + 12.0 * 60.0);
+        Self { rng: seed.max(1), tick: 0, cpu: 20.0, temp: 45.0, ram: 30.0, swap: 10.0, boot }
     }
 
     /// xorshift64 : reproductible, sans dépendance. Valeur dans [-1, 1].
@@ -110,6 +113,15 @@ impl Sensors for DemoSensors {
         let on = self.fan_on();
         let (state, pwm, rpm) = if on { (1, 75, 1700) } else { (0, 0, 0) };
         Some(FanReading { state: Some(state), pwm: Some(pwm), rpm: Some(rpm) })
+    }
+
+    fn boot_time(&mut self) -> Option<f64> {
+        Some(self.boot)
+    }
+
+    fn load_avg(&mut self) -> Option<[f64; 3]> {
+        let one = 4.0 * self.cpu / 100.0; // quatre cœurs
+        Some([one, 0.85 * one + 0.2, 0.7 * one + 0.3])
     }
 }
 
@@ -219,5 +231,17 @@ mod tests {
             c[0] != c[1]
         });
         assert!(distinct);
+    }
+
+    #[test]
+    fn demo_machine_was_booted_days_ago_and_has_a_plausible_load() {
+        let mut d = DemoSensors::new(1);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        let boot = d.boot_time().unwrap();
+        assert!(now - boot > 86_400.0 && now - boot < 7.0 * 86_400.0);
+        assert_eq!(d.boot_time(), Some(boot), "l'heure de démarrage ne bouge pas");
+        d.cpu_percent();
+        let load = d.load_avg().unwrap();
+        assert!(load.iter().all(|v| (0.0..=4.0).contains(v)), "{load:?}");
     }
 }

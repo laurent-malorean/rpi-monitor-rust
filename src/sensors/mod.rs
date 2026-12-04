@@ -88,6 +88,10 @@ pub trait Sensors: Send {
     fn power_w(&mut self) -> Option<f64> { None }
     fn throttled(&mut self) -> Option<u32> { None }
     fn fan(&mut self) -> Option<FanReading>;
+    /// Heure du dernier démarrage de la machine (s, epoch).
+    fn boot_time(&mut self) -> Option<f64> { None }
+    /// Charge moyenne du système sur 1, 5 et 15 minutes.
+    fn load_avg(&mut self) -> Option<[f64; 3]> { None }
 }
 
 #[cfg(test)]
@@ -108,6 +112,7 @@ mod tests {
         assert!(m.cpu_cores_percent().is_empty());
         assert_eq!((m.swap_percent(), m.power_w(), m.throttled()), (None, None, None));
         assert!(m.top_ram(5).is_empty() && m.disks().is_empty());
+        assert_eq!((m.boot_time(), m.load_avg()), (None, None));
     }
 
     #[test]

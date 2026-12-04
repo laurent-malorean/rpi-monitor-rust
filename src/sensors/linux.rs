@@ -291,6 +291,18 @@ impl Sensors for LinuxSensors {
         }
         Some(r)
     }
+
+    fn boot_time(&mut self) -> Option<f64> {
+        let text = fs::read_to_string(self.proc.join("stat")).ok()?;
+        let v: u64 = text.lines().find_map(|l| l.strip_prefix("btime "))?.trim().parse().ok()?;
+        Some(v as f64)
+    }
+
+    fn load_avg(&mut self) -> Option<[f64; 3]> {
+        let text = fs::read_to_string(self.proc.join("loadavg")).ok()?;
+        let mut it = text.split_whitespace().map(|v| v.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0));
+        Some([it.next()??, it.next()??, it.next()??])
+    }
 }
 
 #[cfg(test)]
@@ -570,5 +582,26 @@ tmpfs              4000000        0   4000000       0% /dev/shm
         let mut s = LinuxSensors::with_roots(&d, &d);
         s.cpu_cores_percent();
         assert_eq!(s.cpu_cores_percent(), vec![None]);
+    }
+
+    #[test]
+    fn boot_time_and_load_average_come_from_proc() {
+        let root = tmpdir("uptime");
+        write(&root.join("proc/stat"), "cpu  1 2 3 4\nbtime 1700000000\nprocesses 10\n");
+        write(&root.join("proc/loadavg"), "0.52 0.48 0.40 1/123 4567\n");
+        let mut s = LinuxSensors::with_roots(&root.join("sys"), &root.join("proc"));
+        assert_eq!(s.boot_time(), Some(1_700_000_000.0));
+        assert_eq!(s.load_avg(), Some([0.52, 0.48, 0.40]));
+    }
+
+    #[test]
+    fn unreadable_boot_time_or_load_average_is_unavailable() {
+        let root = tmpdir("uptime-bad");
+        write(&root.join("proc/stat"), "cpu  1 2 3 4\nbtime abc\n");
+        write(&root.join("proc/loadavg"), "0.52 NaN\n");
+        let mut s = LinuxSensors::with_roots(&root.join("sys"), &root.join("proc"));
+        assert_eq!((s.boot_time(), s.load_avg()), (None, None));
+        write(&root.join("proc/loadavg"), "0.5 -1 0.4 1/1 1\n");
+        assert_eq!(s.load_avg(), None, "charge négative : impossible");
     }
 }

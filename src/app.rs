@@ -1,6 +1,6 @@
 //! État de l'application et mise en forme des indicateurs (pur : sans terminal).
 
-use crate::collector::{History, Key};
+use crate::collector::{History, Key, Uptime};
 use crate::sensors::{DiskUsage, ProcessRam, Throttle};
 use std::sync::{Arc, Mutex};
 
@@ -43,6 +43,72 @@ pub fn fmt_memory(mb: f64) -> String {
     } else {
         format!("{:.1} Go", round_up(mb / 1024.0, 1))
     }
+}
+
+/// Durée affichée avec ses deux plus grandes unités (j, h, min), tronquée : « 3 j 4 h », « 4 h 12 min ».
+pub fn fmt_duration(s: f64) -> String {
+    let min = (s.max(0.0) / 60.0) as u64;
+    let (d, h, m) = (min / 1440, min / 60 % 24, min % 60);
+    match (d, h) {
+        (0, 0) if m == 0 => "moins d’1 min".into(),
+        (0, 0) => format!("{m} min"),
+        (0, _) if m == 0 => format!("{h} h"),
+        (0, _) => format!("{h} h {m} min"),
+        (_, 0) => format!("{d} j"),
+        _ => format!("{d} j {h} h"),
+    }
+}
+
+/// Date et heure « JJ/MM/AAAA hh:mm » ; `utc_offset_s` = décalage du fuseau local.
+pub fn fmt_datetime(ts: f64, utc_offset_s: f64) -> String {
+    let t = (ts + utc_offset_s).floor() as i64;
+    let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+    // jours depuis 1970 -> date civile (algorithme de H. Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{day:02}/{month:02}/{year} {:02}:{:02}", secs / 3600, secs % 3600 / 60)
+}
+
+/// Décalage du fuseau local (s), lu une fois avec `date +%z` ; UTC s'il est illisible.
+pub fn local_utc_offset() -> f64 {
+    let out = std::process::Command::new("date").arg("+%z").output().ok();
+    out.and_then(|o| parse_utc_offset(&String::from_utf8_lossy(&o.stdout))).unwrap_or(0.0)
+}
+
+fn parse_utc_offset(raw: &str) -> Option<f64> {
+    let raw = raw.trim();
+    let (sign, digits) = match raw.as_bytes().first()? {
+        b'+' => (1.0, &raw[1..]),
+        b'-' => (-1.0, &raw[1..]),
+        _ => return None,
+    };
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (h, m): (f64, f64) = (digits[..2].parse().ok()?, digits[2..].parse().ok()?);
+    Some(sign * (h * 3600.0 + m * 60.0))
+}
+
+/// Tuile « Disponibilité » : (libellé, valeur) dans l'ordre d'affichage ; « indisponible » sans mesure.
+pub fn uptime_lines(up: &Uptime, now: f64, utc_offset_s: f64) -> Vec<(&'static str, String)> {
+    let na = || "indisponible".to_string();
+    vec![
+        ("Allumé depuis", up.boot_ts.map_or_else(na, |b| {
+            let date = fmt_datetime(b, utc_offset_s);
+            let (day, time) = date.split_once(' ').unwrap_or((&date, ""));
+            format!("{} · le {day} à {time}", fmt_duration(now - b))
+        })),
+        ("Service actif depuis", up.started_ts.map_or_else(na, |t| fmt_duration(now - t))),
+        ("Charge moyenne", up.load.map_or_else(na, |[a, b, c]| format!("{a:.2} · {b:.2} · {c:.2} (1, 5, 15 min)"))),
+        ("Historique disponible depuis", up.history_since_ts.map_or_else(na, |t| fmt_datetime(t, utc_offset_s))),
+    ]
 }
 
 pub const SPECS: [Spec; 8] = [
@@ -135,11 +201,13 @@ pub struct App {
     views: Vec<LaneView>,
     top_ram: Vec<ProcessRam>,
     disks: Vec<DiskUsage>,
+    uptime: Vec<(&'static str, String)>,
+    utc_offset_s: f64, // fuseau local, lu au lancement
 }
 
 impl App {
     pub fn new(history: Arc<Mutex<History>>, demo: bool) -> Self {
-        let mut app = Self { history, demo, paused: false, window_idx: INITIAL_WINDOW, quit: false, views: vec![], top_ram: vec![], disks: vec![] };
+        let mut app = Self { history, demo, paused: false, window_idx: INITIAL_WINDOW, quit: false, views: vec![], top_ram: vec![], disks: vec![], uptime: vec![], utc_offset_s: local_utc_offset() };
         app.rebuild();
         app
     }
@@ -177,6 +245,13 @@ impl App {
         self.views = SPECS.iter().map(|s| lane_view(s, &h, w)).collect();
         self.top_ram = h.top_ram().to_vec();
         self.disks = h.disks().to_vec();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        self.uptime = uptime_lines(&h.uptime(), now, self.utc_offset_s);
+    }
+
+    /// Tuile « Disponibilité » : (libellé, valeur).
+    pub fn uptime(&self) -> &[(&'static str, String)] {
+        &self.uptime
     }
 
     pub fn views(&self) -> &[LaneView] {
@@ -392,5 +467,56 @@ mod tests {
         assert_eq!(cpu.cores, vec![vec![10.0], vec![90.0]]);
         assert_eq!(cpu.big, "50", "le gros chiffre reste la moyenne");
         assert!(lane_view(&SPECS[3], &g, 60.0).cores.is_empty());
+    }
+
+    #[test]
+    fn utc_offset_is_read_from_the_date_command_format() {
+        assert_eq!(parse_utc_offset("+0100\n"), Some(3600.0));
+        assert_eq!(parse_utc_offset("-0930"), Some(-34_200.0));
+        assert_eq!(parse_utc_offset("CET"), None);
+        assert_eq!(parse_utc_offset(""), None);
+    }
+
+    #[test]
+    fn durations_keep_the_two_largest_units() {
+        assert_eq!(fmt_duration(0.0), "moins d’1 min");
+        assert_eq!(fmt_duration(59.9), "moins d’1 min");
+        assert_eq!(fmt_duration(12.0 * 60.0 + 30.0), "12 min");
+        assert_eq!(fmt_duration(4.0 * 3600.0 + 12.0 * 60.0), "4 h 12 min");
+        assert_eq!(fmt_duration(3.0 * 86_400.0 + 4.0 * 3600.0 + 12.0 * 60.0), "3 j 4 h");
+        assert_eq!(fmt_duration(3600.0 + 30.0), "1 h", "jamais « 0 min »");
+        assert_eq!(fmt_duration(2.0 * 86_400.0 + 59.0 * 60.0), "2 j", "jamais « 0 h »");
+        assert_eq!(fmt_duration(-5.0), "moins d’1 min", "horloge reculée : jamais négatif");
+    }
+
+    #[test]
+    fn dates_are_shown_in_local_time() {
+        assert_eq!(fmt_datetime(0.0, 0.0), "01/01/1970 00:00");
+        assert_eq!(fmt_datetime(1_700_000_000.0, 0.0), "14/11/2023 22:13");
+        assert_eq!(fmt_datetime(1_700_000_000.0, 3600.0), "14/11/2023 23:13");
+        assert_eq!(fmt_datetime(1_709_210_000.0, 0.0), "29/02/2024 12:33", "année bissextile");
+    }
+
+    #[test]
+    fn uptime_lines_show_durations_dates_and_load() {
+        let up = crate::collector::Uptime {
+            boot_ts: Some(1_700_000_000.0 - 266_000.0),
+            started_ts: Some(1_700_000_000.0 - 720.0),
+            load: Some([0.52, 0.48, 0.4]),
+            history_since_ts: Some(1_700_000_000.0 - 7200.0),
+        };
+        assert_eq!(uptime_lines(&up, 1_700_000_000.0, 0.0), vec![
+            ("Allumé depuis", "3 j 1 h · le 11/11/2023 à 20:20".to_string()),
+            ("Service actif depuis", "12 min".to_string()),
+            ("Charge moyenne", "0.52 · 0.48 · 0.40 (1, 5, 15 min)".to_string()),
+            ("Historique disponible depuis", "14/11/2023 20:13".to_string()),
+        ]);
+    }
+
+    #[test]
+    fn unknown_uptime_values_are_unavailable_never_zero() {
+        let lines = uptime_lines(&crate::collector::Uptime::default(), 1_700_000_000.0, 0.0);
+        assert_eq!(lines.len(), 4);
+        assert!(lines.iter().all(|(_, v)| v == "indisponible"), "{lines:?}");
     }
 }

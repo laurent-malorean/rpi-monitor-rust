@@ -14,7 +14,7 @@ pub const HISTORY_S: usize = 30 * 60;
 const BUCKET_S: f64 = 10.0;
 const FAST: Duration = Duration::from_millis(500); // ventilateur
 const SLOW_EVERY: u32 = 2; // autres métriques : 1 s
-const TOP_EVERY: u32 = 10; // applications gourmandes en RAM : 5 s
+const TOP_EVERY: u32 = 10; // applications gourmandes en RAM, démarrage et charge moyenne : 5 s
 const TOP_N: usize = 5;
 const DISK_EVERY: u32 = 60; // points de montage : 30 s
 pub const ARCHIVE_S: f64 = 48.0 * 3600.0; // historique long
@@ -91,6 +91,19 @@ pub struct History {
     cores: Vec<Series>,   // 48 h par cœur de CPU, créées au fur et à mesure
     seen: [Option<f64>; 8], // heure de la dernière mesure de chaque indicateur, indexée comme `Key::ALL`
     save: Option<SaveStatus>, // aucune sauvegarde configurée tant qu'aucune n'a été tentée
+    boot_ts: Option<f64>,
+    load: Option<[f64; 3]>,
+    started_ts: Option<f64>,
+}
+
+/// Disponibilité : démarrage de la machine, lancement du service, charge moyenne (1, 5, 15 min)
+/// et début de l'historique conservé ; `None` = indisponible.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Uptime {
+    pub boot_ts: Option<f64>,
+    pub started_ts: Option<f64>,
+    pub load: Option<[f64; 3]>,
+    pub history_since_ts: Option<f64>,
 }
 
 /// Issue des sauvegardes de l'historique : dernière réussite, dernier échec (heure, message).
@@ -135,6 +148,9 @@ impl History {
             cores: vec![],
             seen: [None; 8],
             save: None,
+            boot_ts: None,
+            load: None,
+            started_ts: None,
         }
     }
 
@@ -155,6 +171,25 @@ impl History {
             Ok(()) => s.last_ok = Some(ts),
             Err(e) => s.last_error = Some((ts, e)),
         }
+    }
+
+    pub fn record_uptime(&mut self, boot_ts: Option<f64>, load: Option<[f64; 3]>) {
+        self.boot_ts = boot_ts;
+        self.load = load;
+    }
+
+    /// Heure de lancement du service (s, epoch).
+    pub fn record_started(&mut self, ts: f64) {
+        self.started_ts = Some(ts);
+    }
+
+    pub fn uptime(&self) -> Uptime {
+        let history_since_ts = self
+            .archive
+            .iter()
+            .filter_map(|s| s.points(None).first().map(|p| p.ts))
+            .min_by(f64::total_cmp);
+        Uptime { boot_ts: self.boot_ts, started_ts: self.started_ts, load: self.load, history_since_ts }
     }
 
     pub fn save_status(&self) -> Option<&SaveStatus> {
@@ -333,6 +368,8 @@ fn run(mut sensors: Box<dyn Sensors>, history: Arc<Mutex<History>>, stop: Receiv
         if tick.is_multiple_of(TOP_EVERY) {
             let top = catch_unwind(AssertUnwindSafe(|| sensors.top_ram(TOP_N))).unwrap_or_default();
             lock(&history).record_top(top);
+            let (boot, load) = (safe(|| sensors.boot_time()), safe(|| sensors.load_avg()));
+            lock(&history).record_uptime(boot, load);
         }
         if tick.is_multiple_of(DISK_EVERY) {
             let disks = catch_unwind(AssertUnwindSafe(|| sensors.disks())).unwrap_or_default();
@@ -364,7 +401,8 @@ impl Monitor {
     }
 
     /// Démarre la collecte sur un historique existant (ex. restauré d'une sauvegarde).
-    pub fn start_with(sensors: Box<dyn Sensors>, history: History) -> Self {
+    pub fn start_with(sensors: Box<dyn Sensors>, mut history: History) -> Self {
+        history.record_started(now_s());
         let history = Arc::new(Mutex::new(history));
         let (stop_tx, stop_rx) = mpsc::channel();
         let h = history.clone();
@@ -554,6 +592,29 @@ mod tests {
         fn temperature_c(&mut self) -> Option<f64> { Some(40.0) }
         fn power_w(&mut self) -> Option<f64> { Some(3.5) }
         fn fan(&mut self) -> Option<FanReading> { None }
+        fn boot_time(&mut self) -> Option<f64> { Some(1_000.0) }
+        fn load_avg(&mut self) -> Option<[f64; 3]> { Some([0.5, 0.4, 0.3]) }
+    }
+
+    #[test]
+    fn uptime_starts_unknown_then_keeps_the_latest_readings() {
+        let mut h = History::new();
+        assert_eq!(h.uptime(), Uptime::default(), "rien de mesuré : tout indisponible");
+        h.record_uptime(Some(1_000.0), Some([0.5, 0.4, 0.3]));
+        h.record_uptime(Some(1_000.0), None);
+        assert_eq!(h.uptime().boot_ts, Some(1_000.0));
+        assert_eq!(h.uptime().load, None, "charge illisible : indisponible, pas l'ancienne valeur");
+    }
+
+    #[test]
+    fn history_is_available_from_its_oldest_measure_across_indicators() {
+        let mut h = History::new();
+        assert_eq!(h.uptime().history_since_ts, None);
+        h.record_fast(105.0, Some(FanReading { state: Some(1), pwm: None, rpm: None }));
+        h.record_slow(112.0, &slow(Some(5.0), None));
+        assert_eq!(h.uptime().history_since_ts, Some(100.0), "début de la plus ancienne période de 10 s");
+        h.archive_import(vec![(Key::Temp, vec![Point { ts: 40.0, mean: 1.0, min: 1.0, max: 1.0 }])]);
+        assert_eq!(h.uptime().history_since_ts, Some(40.0), "mesures rechargées d'une sauvegarde comprises");
     }
 
     #[test]
@@ -567,6 +628,10 @@ mod tests {
         assert_eq!(h.lock().unwrap().snapshot(Key::Temp).last, Some(40.0));
         let ts = h.lock().unwrap().last_seen(Key::Temp).unwrap();
         assert!(ts >= before - 1.0 && ts <= before + 5.0, "mesures horodatées à l'heure réelle : {ts}");
+        let up = h.lock().unwrap().uptime();
+        assert_eq!((up.boot_ts, up.load), (Some(1_000.0), Some([0.5, 0.4, 0.3])));
+        let started = up.started_ts.expect("heure de lancement du service");
+        assert!(started >= before - 1.0 && started <= before + 5.0, "{started}");
         m.stop();
     }
 

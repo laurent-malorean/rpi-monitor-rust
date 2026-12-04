@@ -160,7 +160,14 @@ fn current(h: &History, info: &Info, now: f64) -> Value {
         .iter()
         .map(|d| json!({ "mount": d.mount, "total_mb": round2(d.total_mb), "used_mb": round2(d.used_mb), "percent": round2(d.percent()) }))
         .collect();
-    json!({ "ts": now, "demo": info.demo, "metrics": metrics, "top_ram": top_ram, "disks": disks })
+    let up = h.uptime();
+    let uptime = json!({
+        "boot_ts": up.boot_ts,
+        "started_ts": up.started_ts,
+        "load": up.load.map(|l| l.map(round2)),
+        "history_since_ts": up.history_since_ts,
+    });
+    json!({ "ts": now, "demo": info.demo, "metrics": metrics, "top_ram": top_ram, "disks": disks, "uptime": uptime })
 }
 
 fn history(h: &History, ks: &[Key], period_s: f64, max_points: usize, now: f64) -> Value {
@@ -376,6 +383,18 @@ mod tests {
     }
 
     #[test]
+    fn current_exposes_uptime_and_marks_unknown_values_unavailable() {
+        let (_, v) = get(&Mutex::new(History::new()), "/api/v1/metrics/current", 1.0);
+        assert_eq!(v["uptime"], json!({ "boot_ts": null, "started_ts": null, "load": null, "history_since_ts": null }));
+        let mut h = History::new();
+        h.record_started(900.0);
+        h.record_uptime(Some(100.0), Some([0.5, 0.456, 1.0 / 3.0]));
+        h.record_slow(1000.0, &Readings { cpu: Some(5.0), ..Default::default() });
+        let (_, v) = get(&Mutex::new(h), "/api/v1/metrics/current", 1001.0);
+        assert_eq!(v["uptime"], json!({ "boot_ts": 100.0, "started_ts": 900.0, "load": [0.5, 0.46, 0.33], "history_since_ts": 1000.0 }));
+    }
+
+    #[test]
     fn current_fan_is_null_when_unreadable() {
         let (_, v) = get(&Mutex::new(History::new()), "/api/v1/metrics/current", 1.0);
         assert!(v["metrics"]["fan"]["active"].is_null());
@@ -507,6 +526,8 @@ mod tests {
             crate::sensors::DiskUsage { mount: "/".into(), total_mb: 59_000.0, used_mb: 12_100.5 },
             crate::sensors::DiskUsage { mount: "/media/sauvegarde".into(), total_mb: 1_900_000.0, used_mb: 1_750_000.0 },
         ]);
+        h.record_started(CONTRACT_NOW - 3_600.0);
+        h.record_uptime(Some(CONTRACT_NOW - 266_000.0), Some([0.52, 0.48, 0.4]));
         h.record_save(CONTRACT_NOW - 30.0, Err("écriture impossible : disque plein".into()));
         h.record_save(CONTRACT_NOW - 20.0, Ok(()));
         h.record_top(vec![

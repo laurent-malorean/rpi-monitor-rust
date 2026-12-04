@@ -14,6 +14,7 @@ pub const AXIS_W: usize = 6;
 const COMPACT_H: u16 = 5;
 const TOP_H: u16 = 6; // titre + 5 applications
 const DISKS_MAX: usize = 8;
+const UPTIME_H: u16 = 5; // titre + 4 valeurs
 
 /// Lignes du graphique d'un indicateur (axe + tracé), `w` x `h` cellules.
 pub fn chart_lines(spec: &Spec, values: &[f64], window_s: f64, w: usize, h: usize) -> Vec<Line<'static>> {
@@ -107,7 +108,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     // lignes à hauteur variable : répartition cumulée ; la ligne compacte garde 5 lignes
     let compact = SPECS.iter().filter(|s| s.compact).count();
     let disks_h = 1 + app.disks().len().clamp(1, DISKS_MAX) as u16; // titre + une barre par point de montage
-    let flex_h = body.height.saturating_sub(COMPACT_H * compact as u16 + TOP_H + disks_h);
+    let flex_h = body.height.saturating_sub(COMPACT_H * compact as u16 + TOP_H + disks_h + UPTIME_H);
     let mut flex = split_heights(flex_h, SPECS.len() - compact).into_iter();
     let mut constraints: Vec<Constraint> = vec![];
     for s in SPECS.iter() {
@@ -115,6 +116,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         match s.key {
             Key::Cpu => constraints.push(Constraint::Length(disks_h)),
             Key::Swap => constraints.push(Constraint::Length(TOP_H)),
+            Key::Throttle => constraints.push(Constraint::Length(UPTIME_H)),
             _ => {}
         }
     }
@@ -131,6 +133,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         match spec.key {
             Key::Cpu => draw_disks(frame, app, *areas.next().unwrap_or(&Rect::default())),
             Key::Swap => draw_top_ram(frame, app, *areas.next().unwrap_or(&Rect::default())),
+            Key::Throttle => draw_uptime(frame, app, *areas.next().unwrap_or(&Rect::default())),
             _ => {}
         }
     }
@@ -174,6 +177,16 @@ fn draw_top_ram(frame: &mut Frame, app: &App, area: Rect) {
     }
     for p in app.top_ram() {
         lines.push(Line::from(format!("{:<24} {:>8} {:>7}", p.name, fmt_memory(p.mb), format!("{:.1} %", round_up(p.percent, 1)))));
+    }
+    frame.render_widget(Paragraph::new(lines), area.inner(Margin::new(1, 0)));
+}
+
+fn draw_uptime(frame: &mut Frame, app: &App, area: Rect) {
+    let dim = Style::new().add_modifier(Modifier::DIM);
+    let mut lines = vec![Line::from(Span::styled("Disponibilité", Style::new().add_modifier(Modifier::BOLD)))];
+    for (label, value) in app.uptime() {
+        let style = if value == "indisponible" { dim } else { Style::new() };
+        lines.push(Line::from(vec![Span::raw(format!("{label:<29}")), Span::styled(value.clone(), style)]));
     }
     frame.render_widget(Paragraph::new(lines), area.inner(Margin::new(1, 0)));
 }
@@ -375,6 +388,20 @@ mod tests {
         for w in [100, 60, 40, 10, 1] {
             screen(&app, w, 40);
         }
+    }
+
+    #[test]
+    fn uptime_block_sits_after_throttling_with_its_four_values() {
+        let h = history();
+        h.lock().unwrap().record_uptime(None, Some([0.52, 0.48, 0.4]));
+        let s = screen(&App::new(h, true), 110, 60);
+        let row = |t: &str| s.iter().position(|l| l.contains(t)).unwrap_or_else(|| panic!("{t} absent"));
+        let (thr, up) = (row("Throttling"), row("Disponibilité"));
+        assert!(thr < up, "ordre : {thr} {up}");
+        assert!(s[up + 1].contains("Allumé depuis") && s[up + 1].contains("indisponible"));
+        assert!(s[up + 2].contains("Service actif depuis"));
+        assert!(s[up + 3].contains("0.52 · 0.48 · 0.40"));
+        assert!(s[up + 4].contains("Historique disponible depuis") && s[up + 4].contains("/19"), "mesures de 1970, quel que soit le fuseau");
     }
 
     #[test]

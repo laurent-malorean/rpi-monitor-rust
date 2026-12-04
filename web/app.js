@@ -114,6 +114,39 @@ function formatDuration(s) {
   return m ? h + ' h ' + String(m).padStart(2, '0') : h + ' h';
 }
 
+/** Durée de la tuile Disponibilité : deux plus grandes unités, comme le terminal (« 3 j 4 h », « 4 h 12 min »). */
+function fmtUptime(s) {
+  const min = Math.floor(Math.max(0, s) / 60);
+  const d = Math.floor(min / 1440);
+  const h = Math.floor(min / 60) % 24;
+  const m = min % 60;
+  if (d) return h ? d + ' j ' + h + ' h' : d + ' j';
+  if (h) return m ? h + ' h ' + m + ' min' : h + ' h';
+  return m ? m + ' min' : 'moins d’1 min';
+}
+
+const localOffset = (ts) => -new Date(ts * 1000).getTimezoneOffset() * 60;
+
+/** « JJ/MM/AAAA hh:mm » à l'heure locale ; `offset(ts)` = décalage du fuseau en secondes. */
+function fmtDateTime(ts, offset = localOffset) {
+  const d = new Date((Math.floor(ts) + offset(ts)) * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getUTCDate()) + '/' + p(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear() + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+}
+
+/** Tuile Disponibilité : [libellé, valeur] dans l'ordre d'affichage, « indisponible » sans mesure. */
+function uptimeLines(up, now, offset = localOffset) {
+  const u = up || {};
+  const ok = (v) => v !== null && v !== undefined;
+  const boot = ok(u.boot_ts) ? fmtDateTime(u.boot_ts, offset).split(' ') : null;
+  return [
+    ['Allumé depuis', boot ? fmtUptime(now - u.boot_ts) + ' · le ' + boot[0] + ' à ' + boot[1] : 'indisponible'],
+    ['Service actif depuis', ok(u.started_ts) ? fmtUptime(now - u.started_ts) : 'indisponible'],
+    ['Charge moyenne', ok(u.load) ? u.load.map((v) => v.toFixed(2)).join(' · ') + ' (1, 5, 15 min)' : 'indisponible'],
+    ['Historique disponible depuis', ok(u.history_since_ts) ? fmtDateTime(u.history_since_ts, offset) : 'indisponible'],
+  ];
+}
+
 function pathFor(seg, x, y) {
   return seg.map((p, i) => (i ? 'L' : 'M') + x(p[0]).toFixed(1) + ' ' + y(p[1]).toFixed(1)).join('');
 }
@@ -282,6 +315,7 @@ function eventList(events, period) {
 const cards = {};
 let topRam;
 let disks;
+let uptime;
 
 function ensureCards() {
   const main = document.getElementById('app');
@@ -309,6 +343,16 @@ function ensureCards() {
       topRam = list('top-ram');
       main.append(card('card-top-ram', ['Top RAM (applications)'], topRam));
     }
+  }
+  uptime = list('uptime');
+  main.append(card('card-uptime', ['Disponibilité'], uptime));
+}
+
+function renderUptime(cur) {
+  uptime.textContent = '';
+  const now = cur ? cur.ts : Date.now() / 1000;
+  for (const [label, value] of uptimeLines(cur && cur.uptime, now)) {
+    uptime.append(h('li', null, h('span', { class: 'name' }, label), value === 'indisponible' ? emptyState(value, 'span') : h('b', null, value)));
   }
 }
 
@@ -343,6 +387,7 @@ function render() {
   document.getElementById('demo').hidden = !(cur && cur.demo);
   renderTopRam(cur && cur.top_ram);
   renderDisks(cur && cur.disks);
+  renderUptime(cur);
   for (const m of state.metrics) {
     const c = cards[m.id];
     const info = cur && cur.metrics[m.id];
@@ -525,7 +570,7 @@ function start() {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { state, render, healthMessage, emptyState, card, list, meter, diskLevel, fmtMemory, coreColor, coreLabel, nearestPoint, fmtValue, fmt, segments, extent, isConnectionLost, formatDuration, pathFor, eventLines, PERIODS, DEFAULT_PERIOD };
+  module.exports = { state, render, uptimeLines, fmtUptime, fmtDateTime, healthMessage, emptyState, card, list, meter, diskLevel, fmtMemory, coreColor, coreLabel, nearestPoint, fmtValue, fmt, segments, extent, isConnectionLost, formatDuration, pathFor, eventLines, PERIODS, DEFAULT_PERIOD };
 } else {
   start();
 }

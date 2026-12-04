@@ -29,8 +29,8 @@ Règles communes de l'interface Web (`web/`) et de l'interface terminal. Une nou
 
 ## Composants (`web/app.js`, styles en fin de `web/styles.css`)
 
-- **`card(id, titre, …contenu)`** : carte titrée ; même structure pour les indicateurs et les blocs (Disques, Top RAM).
-- **`list(type)`** : liste sans puces (`list disks`, `list top-ram`, `list events`) ; un `.name` trop long est tronqué par des points de suspension.
+- **`card(id, titre, …contenu)`** : carte titrée ; même structure pour les indicateurs et les blocs (Disques, Top RAM, Disponibilité).
+- **`list(type)`** : liste sans puces (`list disks`, `list top-ram`, `list uptime`, `list events`) ; un `.name` trop long est tronqué par des points de suspension.
 - **`meter(pourcentage, libellé)`** : barre de progression accessible (`role="progressbar"`, valeur et libellé lus par les lecteurs d'écran), bornée à 0–100, colorée selon le niveau d'alerte.
 - **Bandeau** (`#banner`, en haut de page) : un seul message à la fois. Connexion perdue en `--bad` (prioritaire) ; service dégradé en `--warn` (`banner warn`), texte donné par `healthMessage`, qui dit ce qui ne va pas (capteurs figés, sauvegarde en échec).
 - **`emptyState(texte, balise)`** : affichage unique d'une donnée absente, en `--muted`. Une absence est toujours un texte (« indisponible », « Aucune donnée sur la période »), jamais un zéro. Ses variantes ne changent que la taille ou la position selon l'endroit (gros chiffre, courbe, liste d'événements).

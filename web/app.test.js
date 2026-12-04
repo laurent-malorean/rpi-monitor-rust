@@ -155,7 +155,7 @@ const tests = {
     Object.assign(t.state, { metrics: d.metrics, diskLevels: d.disk_levels, current: example('current'), history: example('history'), stats: example('stats'), events: example('events') });
     t.render();
     const card = (id) => page.app.children.find((c) => c.getAttribute('id') === 'card-' + id);
-    assert.equal(page.app.childElementCount, d.metrics.length + 2, 'une carte par indicateur, plus Disques et Top RAM');
+    assert.equal(page.app.childElementCount, d.metrics.length + 3, 'une carte par indicateur, plus Disques, Top RAM et Disponibilité');
     assert.ok(!page.app.textContent.includes('indisponible'), 'chaque champ des exemples est lu');
     assert.ok(!page.app.textContent.includes('NaN') && !page.app.textContent.includes('undefined'));
     const broken = all(page.app).flatMap((e) => Object.values(e.attrs)).filter((v) => v.includes('NaN') || v.includes('undefined'));
@@ -170,6 +170,10 @@ const tests = {
     assert.equal(all(card('fan')).filter((e) => e.tagName === 'LI').length, 1, 'un épisode du ventilateur');
     assert.deepEqual(all(card('disks')).filter((e) => e.className.startsWith('fill')).map((e) => e.className), ['fill', 'fill bad']);
     assert.ok(card('top-ram').textContent.includes('chromium'));
+    assert.equal(page.app.children.at(-1), card('uptime'), 'Disponibilité en dernier, après Throttling');
+    assert.ok(card('uptime').textContent.includes('Allumé depuis3 j 1 h · le '), card('uptime').textContent);
+    assert.ok(card('uptime').textContent.includes('Service actif depuis1 h'));
+    assert.ok(card('uptime').textContent.includes('0.52 · 0.48 · 0.40 (1, 5, 15 min)'));
     const health = example('health');
     assert.equal(typeof health.version, 'string');
   },
@@ -184,6 +188,28 @@ const tests = {
     const failing = { ...ok, state: 'degrade', save: { last_ok_ts: 1, last_error_ts: 2, last_error: 'disque plein' } };
     assert.equal(t.healthMessage(failing, metrics), 'Service dégradé : la dernière sauvegarde de l’historique a échoué (disque plein).');
     assert.equal(t.healthMessage({ state: 'degrade' }, metrics), 'Service dégradé.', 'sans détail (pas de session)');
+  },
+  'uptimeLines : mêmes libellés et formats que le terminal, indisponible jamais à zéro'() {
+    const now = 1700000000;
+    const up = { boot_ts: now - 266000, started_ts: now - 720, load: [0.52, 0.48, 0.4], history_since_ts: now - 7200 };
+    assert.deepEqual(t.uptimeLines(up, now, () => 0), [
+      ['Allumé depuis', '3 j 1 h · le 11/11/2023 à 20:20'],
+      ['Service actif depuis', '12 min'],
+      ['Charge moyenne', '0.52 · 0.48 · 0.40 (1, 5, 15 min)'],
+      ['Historique disponible depuis', '14/11/2023 20:13'],
+    ]);
+    const none = t.uptimeLines({ boot_ts: null, started_ts: null, load: null, history_since_ts: null }, now, () => 0);
+    assert.deepEqual(none.map((l) => l[1]), ['indisponible', 'indisponible', 'indisponible', 'indisponible']);
+    assert.deepEqual(t.uptimeLines(undefined, now, () => 0).map((l) => l[1]), none.map((l) => l[1]), 'pas encore de réponse');
+    assert.equal(t.fmtDateTime(1709210000, () => 3600), '29/02/2024 13:33', 'fuseau local, année bissextile');
+  },
+  'fmtUptime : deux plus grandes unités, jamais « 0 min » ni négatif'() {
+    assert.equal(t.fmtUptime(59.9), 'moins d’1 min');
+    assert.equal(t.fmtUptime(750), '12 min');
+    assert.equal(t.fmtUptime(4 * 3600 + 720), '4 h 12 min');
+    assert.equal(t.fmtUptime(3630), '1 h');
+    assert.equal(t.fmtUptime(2 * 86400 + 3540), '2 j');
+    assert.equal(t.fmtUptime(-5), 'moins d’1 min');
   },
   'eventLines : plus récents d abord, limités'() {
     const ev = Array.from({ length: 8 }, (_, i) => ({ start: i * 100, end: i * 100 + 60, peak: 1 }));
