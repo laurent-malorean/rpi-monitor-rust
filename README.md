@@ -127,11 +127,27 @@ Détails (configuration du port et de l'adresse, tunnel, mise à jour, désinsta
 
 ## Développement
 
+Prérequis (installation détaillée : [docs/install.md](docs/install.md)) :
+
+- **Rust** (via `rustup`) : obligatoire.
+- **Node** : nécessaire pour les tests de l'interface Web (`web/app.test.js`). Sans Node, ces tests sont sautés : le signaler, ne jamais les compter comme réussis.
+- **zig** et **cargo-zigbuild**, avec la cible `aarch64-unknown-linux-gnu` : seulement pour compiler le binaire du Pi.
+
+Depuis un clone neuf :
+
 ```sh
-cargo run -- --demo     # TUI en mode démo (automatique hors Linux)
-cargo run               # TUI avec capteurs réels, à lancer sur le Pi
-cargo test              # tests
+git clone https://github.com/laurent-malorean/rpi-monitor-rust.git
+cd rpi-monitor-rust
+git config core.hooksPath .githooks       # active les hooks : tests avant chaque commit, binaire Pi après
+cargo test                                # tous les tests (aucun Raspberry Pi nécessaire)
+cargo clippy --all-targets -- -D warnings # aucun avertissement toléré
+cargo run -- --demo                       # TUI en mode démo (automatique hors Linux)
+cargo run -- serve --demo --no-auth       # service + interface Web sur http://127.0.0.1:8765
+cargo run                                 # TUI avec capteurs réels, à lancer sur le Pi
+scripts/build-pi.sh                       # binaire du Pi dans dist/
 ```
+
+Chaque tâche se développe sur sa propre branche, dans son propre dossier de travail : [docs/travail-en-branches.md](docs/travail-en-branches.md).
 
 ## Architecture
 
