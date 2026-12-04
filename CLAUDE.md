@@ -22,7 +22,25 @@ Répéter ce cycle pour chaque nouvelle fonctionnalité ou correction de bug : j
 - `README.md` — liste des indicateurs, fonctionnalités, API, installation, état du projet (nombre de tests...) : le relire et le corriger à chaque commit qui change une fonctionnalité visible ; ne pas le laisser dériver.
 - `docs/ontology.md` — concepts **métier** uniquement (terme, définition courte, emplacement dans le code). Jamais de concepts d'implémentation (structs, traits, threads, canaux, workers...) : s'ils n'ont de sens que pour quelqu'un qui lit le code, ils vont dans `kb_dev.md`, pas dans `ontology.md`.
 
-Projet petit : rester simple, pas de formalisme lourd.
+La simplicité est recherchée, jamais au détriment de la qualité : une protection utile (test, contrôle, vérification) n'est pas écartée parce que le projet est petit.
+
+## Qualité des preuves
+
+- **Bug** : toujours un test qui échoue avant le correctif et passe après ; la cause est notée dans `docs/kb_dev.md`, et les autres endroits où elle peut se reproduire sont vérifiés.
+- **Test non exécuté ≠ test réussi** : un test ignoré ou sauté (par exemple les tests Web quand Node est absent) est signalé comme tel, jamais annoncé comme réussi. « Tous les tests passent » ne se dit qu'après les avoir réellement lancés sur la révision concernée.
+- **Exceptions motivées** : tout `#[ignore]`, `#[allow(...)]` ou contrôle désactivé porte, au même endroit, un commentaire qui donne la raison. Jamais d'affaiblissement d'un test ou d'un contrôle pour faire passer un changement.
+
+## Décisions réservées
+
+L'agent **demande avant** de :
+
+- ajouter, retirer ou remplacer une dépendance ;
+- changer le format de la sauvegarde (`history.json`) ou de l'API (routes, champs, sens d'une valeur) ;
+- toucher à l'authentification ou à l'exposition réseau du service ;
+- supprimer ou affaiblir un test, un hook ou un contrôle ;
+- faire un choix visuel : couleurs, mise en page, nombre de décimales, arrondis, libellés affichés.
+
+Il **décide seul** du reste, dans les rails existants (TDD, composants et vocabulaire déjà en place), et signale toute garantie qu'il n'a pas pu vérifier.
 
 ## Branches
 
