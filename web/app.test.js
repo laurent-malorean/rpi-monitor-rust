@@ -2,7 +2,55 @@
 const assert = require('node:assert/strict');
 const t = require('./app.js');
 
+// DOM minimal : juste ce que les composants utilisent (createElement, attributs, enfants, texte).
+class FakeEl {
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.attrs = {}; this.children = []; this.className = ''; this.nodeType = 1; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k]; }
+  append(...cs) { this.children.push(...cs); }
+  get textContent() { return this.children.map((c) => (c.nodeType === 3 ? c.text : c.textContent)).join(''); }
+}
+global.document = {
+  createElement: (tag) => new FakeEl(tag),
+  createElementNS: (_, tag) => new FakeEl(tag),
+  createTextNode: (text) => ({ nodeType: 3, text }),
+};
+
 const tests = {
+  'composant meter : barre accessible, bornée à 0..100, niveau d alerte'() {
+    const m = t.meter(85, '/');
+    assert.equal(m.className, 'meter');
+    assert.equal(m.getAttribute('role'), 'progressbar');
+    assert.equal(m.getAttribute('aria-valuenow'), '85');
+    assert.equal(m.getAttribute('aria-label'), '/');
+    assert.equal(m.children[0].className, 'fill warn');
+    assert.equal(m.children[0].getAttribute('style'), 'width:85.0%');
+    assert.equal(t.meter(95, 'x').children[0].className, 'fill bad');
+    assert.equal(t.meter(10, 'x').children[0].className, 'fill');
+    assert.equal(t.meter(150, 'x').getAttribute('aria-valuenow'), '100');
+    assert.equal(t.meter(-5, 'x').children[0].getAttribute('style'), 'width:0.0%');
+  },
+  'composant emptyState : un seul affichage « pas de donnée », avec son texte'() {
+    const e = t.emptyState('indisponible', 'li');
+    assert.equal(e.tagName, 'LI');
+    assert.equal(e.className, 'empty');
+    assert.equal(e.textContent, 'indisponible');
+    assert.equal(t.emptyState('Aucune donnée').tagName, 'DIV');
+  },
+  'composant card : section titrée, même structure pour les indicateurs et les blocs'() {
+    const body = t.emptyState('x');
+    const c = t.card('card-disks', ['Disques'], body);
+    assert.equal(c.tagName, 'SECTION');
+    assert.equal(c.className, 'card');
+    assert.equal(c.getAttribute('id'), 'card-disks');
+    assert.equal(c.children[0].tagName, 'H2');
+    assert.equal(c.children[0].textContent, 'Disques');
+    assert.equal(c.children[1], body);
+  },
+  'composant list : listes Disques, Top RAM et événements partagent la classe list'() {
+    assert.equal(t.list('disks').className, 'list disks');
+    assert.equal(t.list('disks').tagName, 'UL');
+  },
   'styles : chaque indicateur a sa couleur, en thème clair et en thème sombre'() {
     const css = require('node:fs').readFileSync(require('node:path').join(__dirname, 'styles.css'), 'utf8');
     for (const m of t.METRICS) {

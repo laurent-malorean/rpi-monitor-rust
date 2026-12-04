@@ -20,6 +20,7 @@ Répéter ce cycle pour chaque nouvelle fonctionnalité ou correction de bug : j
 
 - `docs/kb_dev.md` — bonnes pratiques détectées au fil des devs (une ligne par entrée, catégorisée, avec contexte/raison).
 - `README.md` — liste des indicateurs, fonctionnalités, API, installation, état du projet (nombre de tests...) : le relire et le corriger à chaque commit qui change une fonctionnalité visible ; ne pas le laisser dériver.
+- `docs/design-system.md` — palette, niveaux d'alerte et composants de l'interface ; une nouvelle fonction les réutilise, un nouvel élément s'y documente avec son test.
 - `docs/ontology.md` — concepts **métier** uniquement (terme, définition courte, emplacement dans le code). Jamais de concepts d'implémentation (structs, traits, threads, canaux, workers...) : s'ils n'ont de sens que pour quelqu'un qui lit le code, ils vont dans `kb_dev.md`, pas dans `ontology.md`.
 
 La simplicité est recherchée, jamais au détriment de la qualité : une protection utile (test, contrôle, vérification) n'est pas écartée parce que le projet est petit.

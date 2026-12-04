@@ -1,0 +1,38 @@
+# Design system
+
+Règles communes de l'interface Web (`web/`) et, à terme, de l'interface terminal. Une nouvelle fonction réutilise ces éléments ; un nouvel élément s'ajoute ici, avec son test, jamais en copie locale.
+
+## Palette
+
+- Toutes les couleurs sont des variables CSS déclarées dans les blocs `:root` de `web/styles.css`, en thème clair et en thème sombre.
+- Ailleurs dans la feuille de style, aucune couleur littérale (`#…`, `rgb(…)`, `hsl(…)`) : `tests/web.rs` le refuse.
+- Familles de variables :
+  - **fond et texte** : `--bg`, `--card`, `--text`, `--muted`, `--line` ;
+  - **accent** : `--accent` (barre d'en-tête, bouton principal), et ce qui s'affiche dessus : `--on-accent`, `--on-accent-soft`, `--on-accent-badge`, `--on-accent-selected` ;
+  - **niveaux** : `--ok`, `--warn`, `--bad`, et le texte sur fond d'alerte `--on-bad` ;
+  - **état de connexion** : `--dot-idle`, `--dot-ok`, `--dot-lost` ;
+  - **indicateurs** : `--c-<identifiant>` (une par indicateur) et `--c-core0` à `--c-core7` (cœurs du CPU) ; chaque indicateur a sa couleur dans les deux thèmes (test dans `web/app.test.js`).
+
+## Niveaux d'alerte
+
+- Normal, alerte, critique : `--ok`, `--warn`, `--bad`.
+- Disques : alerte dès 80 % d'occupation, critique dès 90 % (`diskLevel`).
+
+## Composants (`web/app.js`, styles en fin de `web/styles.css`)
+
+- **`card(id, titre, …contenu)`** : carte titrée ; même structure pour les indicateurs et les blocs (Disques, Top RAM).
+- **`list(type)`** : liste sans puces (`list disks`, `list top-ram`, `list events`) ; un `.name` trop long est tronqué par des points de suspension.
+- **`meter(pourcentage, libellé)`** : barre de progression accessible (`role="progressbar"`, valeur et libellé lus par les lecteurs d'écran), bornée à 0–100, colorée selon le niveau d'alerte.
+- **`emptyState(texte, balise)`** : affichage unique d'une donnée absente, en `--muted`. Une absence est toujours un texte (« indisponible », « Aucune donnée sur la période »), jamais un zéro. Ses variantes ne changent que la taille ou la position selon l'endroit (gros chiffre, courbe, liste d'événements).
+
+Chaque composant est testé dans `web/app.test.js`, avec un DOM minimal simulé.
+
+## Ce que l'agent décide seul, ce qu'il demande
+
+- **Seul** : assembler une nouvelle carte ou un nouveau bloc avec ces composants et ces variables.
+- **Demander** (`CLAUDE.md`, décisions réservées) : une nouvelle couleur ou un changement de palette, un nouveau composant visible, la mise en page, le nombre de décimales, les arrondis, les libellés affichés.
+
+## À venir
+
+- Une description unique des indicateurs (libellé, unité, décimales, couleur, ordre) partagée par le terminal et le Web.
+- Le terminal lit la même palette (aujourd'hui ses couleurs sont déclarées à part).

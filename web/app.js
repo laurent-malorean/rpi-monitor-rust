@@ -151,6 +151,31 @@ function s(tag, props) {
   return el;
 }
 
+// ---------- composants (design system : docs/design-system.md) ----------
+
+/** Affichage unique d'une donnée absente : jamais un zéro, toujours un texte. */
+function emptyState(text, tag = 'div') {
+  return h(tag, { class: 'empty' }, text);
+}
+
+/** Carte titrée : même structure pour les indicateurs et les blocs (Disques, Top RAM). */
+function card(id, title, ...body) {
+  return h('section', { class: 'card', id }, h('h2', null, ...title), ...body);
+}
+
+/** Liste sans puces : Disques, Top RAM, événements. */
+function list(kind) {
+  return h('ul', { class: 'list ' + kind });
+}
+
+/** Barre de progression accessible, bornée à 0..100, colorée selon le niveau d'alerte. */
+function meter(percent, label) {
+  const pct = Math.min(100, Math.max(0, percent));
+  const level = diskLevel(percent);
+  return h('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(pct), 'aria-label': label },
+    h('div', { class: level ? 'fill ' + level : 'fill', style: 'width:' + pct.toFixed(1) + '%' }));
+}
+
 function timeLabel(ts, period) {
   const d = new Date(ts * 1000);
   const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -198,7 +223,7 @@ function drawChart(box, m, points, step, period, now, cores) {
   if (m.kind === 'line') {
     box.append(h('span', { class: 'ylab top' }, fmt(hi, m.decimals)), h('span', { class: 'ylab bottom' }, fmt(lo, m.decimals)));
   }
-  if (!points.length && !perCore) box.append(h('div', { class: 'nodata' }, 'Aucune donnée sur la période'));
+  if (!points.length && !perCore) box.append(emptyState('Aucune donnée sur la période'));
 
   const tip = h('div', { class: 'tip' });
   tip.hidden = true;
@@ -236,8 +261,10 @@ function drawChart(box, m, points, step, period, now, cores) {
 
 function eventList(events, period) {
   const lines = eventLines(events || [], 5);
-  if (!lines.length) return h('ul', { class: 'events' }, h('li', { class: 'none' }, 'Aucun événement sur la période'));
-  return h('ul', { class: 'events' }, lines.map((e) => h('li', null, timeLabel(e.start, period) + ' → ' + timeLabel(e.end, period) + ' (' + formatDuration(e.duration) + ')')));
+  const ul = list('events');
+  if (!lines.length) ul.append(emptyState('Aucun événement sur la période', 'li'));
+  else ul.append(...lines.map((e) => h('li', null, timeLabel(e.start, period) + ' → ' + timeLabel(e.end, period) + ' (' + formatDuration(e.duration) + ')')));
+  return ul;
 }
 
 const cards = {};
@@ -251,7 +278,7 @@ function ensureCards() {
     const c = {
       title: h('span'),
       info: h('span'),
-      value: h('div', { class: 'value na' }, '--'),
+      value: h('div', { class: 'value empty' }, '--'),
       stats: h('div', { class: 'stats' }),
       detail: h('div'),
       legend: h('div', { class: 'legend' }),
@@ -259,40 +286,38 @@ function ensureCards() {
       axis: h('div', { class: 'axis' }, h('span'), h('span')),
       events: h('div'),
     };
-    const el = h('section', { class: 'card', id: 'card-' + m.id }, h('h2', null, c.title, c.info), h('div', { class: 'head' }, c.value, c.stats), c.detail, c.legend, c.chart, c.axis, c.events);
+    const el = card('card-' + m.id, [c.title, c.info], h('div', { class: 'head' }, c.value, c.stats), c.detail, c.legend, c.chart, c.axis, c.events);
     cards[m.id] = c;
     main.append(el);
     if (m.id === 'cpu') {
-      disks = h('ul', { class: 'disks' });
-      main.append(h('section', { class: 'card', id: 'card-disks' }, h('h2', null, 'Disques'), disks));
+      disks = list('disks');
+      main.append(card('card-disks', ['Disques'], disks));
     }
     if (m.id === 'swap') {
-      topRam = h('ul', { class: 'top-ram' });
-      main.append(h('section', { class: 'card', id: 'card-top-ram' }, h('h2', null, 'Top RAM (applications)'), topRam));
+      topRam = list('top-ram');
+      main.append(card('card-top-ram', ['Top RAM (applications)'], topRam));
     }
   }
 }
 
-function renderDisks(list) {
+function renderDisks(items) {
   disks.textContent = '';
-  if (!list || !list.length) return disks.append(h('li', { class: 'none' }, 'indisponible'));
-  for (const d of list) {
-    const pct = Math.min(100, Math.max(0, d.percent));
+  if (!items || !items.length) return disks.append(emptyState('indisponible', 'li'));
+  for (const d of items) {
     disks.append(h('li', null,
       h('div', { class: 'row' }, h('span', { class: 'name' }, d.mount), h('span', { class: 'size' }, fmtMemory(d.used_mb) + ' / ' + fmtMemory(d.total_mb) + ' · ' + Math.ceil(d.percent) + ' %')),
-      h('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(pct), 'aria-label': d.mount },
-        h('div', { class: 'fill ' + diskLevel(d.percent), style: 'width:' + pct.toFixed(1) + '%' }))));
+      meter(d.percent, d.mount)));
   }
 }
 
-function renderTopRam(list) {
+function renderTopRam(items) {
   topRam.textContent = '';
-  if (!list || !list.length) return topRam.append(h('li', { class: 'none' }, 'indisponible'));
-  for (const p of list) topRam.append(h('li', null, h('span', { class: 'name' }, p.name), h('b', null, fmtMemory(p.mb)), h('span', { class: 'pct' }, fmt(p.percent, 1) + ' %')));
+  if (!items || !items.length) return topRam.append(emptyState('indisponible', 'li'));
+  for (const p of items) topRam.append(h('li', null, h('span', { class: 'name' }, p.name), h('b', null, fmtMemory(p.mb)), h('span', { class: 'pct' }, fmt(p.percent, 1) + ' %')));
 }
 
 function setValue(c, text, unit, available) {
-  c.value.className = available ? 'value' : 'value na';
+  c.value.className = available ? 'value' : 'value empty';
   c.value.textContent = '';
   c.value.append(available ? text : 'indisponible');
   if (available && unit) c.value.append(h('small', null, unit));
@@ -479,7 +504,7 @@ function start() {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { diskLevel, fmtMemory, coreColor, coreLabel, nearestPoint, fmtValue, fmt, segments, extent, isConnectionLost, formatDuration, pathFor, eventLines, PERIODS, DEFAULT_PERIOD, METRICS };
+  module.exports = { emptyState, card, list, meter, diskLevel, fmtMemory, coreColor, coreLabel, nearestPoint, fmtValue, fmt, segments, extent, isConnectionLost, formatDuration, pathFor, eventLines, PERIODS, DEFAULT_PERIOD, METRICS };
 } else {
   start();
 }
