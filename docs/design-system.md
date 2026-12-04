@@ -1,10 +1,11 @@
 # Design system
 
-Règles communes de l'interface Web (`web/`) et, à terme, de l'interface terminal. Une nouvelle fonction réutilise ces éléments ; un nouvel élément s'ajoute ici, avec son test, jamais en copie locale.
+Règles communes de l'interface Web (`web/`) et de l'interface terminal. Une nouvelle fonction réutilise ces éléments ; un nouvel élément s'ajoute ici, avec son test, jamais en copie locale.
 
 ## Palette
 
 - Toutes les couleurs sont des variables CSS déclarées dans les blocs `:root` de `web/styles.css`, en thème clair et en thème sombre.
+- Le terminal lit ces mêmes variables, dans le thème sombre (`src/palette.rs`) : couleurs des indicateurs, des cœurs et des niveaux d'alerte. Seules la barre d'en-tête et les touches du pied de page gardent leurs couleurs propres.
 - Ailleurs dans la feuille de style, aucune couleur littérale (`#…`, `rgb(…)`, `hsl(…)`) : `tests/web.rs` le refuse.
 - Familles de variables :
   - **fond et texte** : `--bg`, `--card`, `--text`, `--muted`, `--line` ;
@@ -39,7 +40,3 @@ Chaque composant est testé dans `web/app.test.js`, avec un DOM minimal simulé.
 
 - **Seul** : assembler une nouvelle carte ou un nouveau bloc avec ces composants et ces variables.
 - **Demander** (`CLAUDE.md`, décisions réservées) : une nouvelle couleur ou un changement de palette, un nouveau composant visible, la mise en page, le nombre de décimales, les arrondis, les libellés affichés.
-
-## À venir
-
-- Le terminal lit la même palette (aujourd'hui ses couleurs sont déclarées à part).

@@ -1,5 +1,6 @@
 //! Dessin ratatui : en-tête, huit lignes empilées (valeurs à gauche, courbe à droite), pied de page.
 
+use crate::palette;
 use crate::app::{fmt_memory, round_up, DISK_BAD_PERCENT, DISK_WARN_PERCENT, App, LaneView, Spec, SPECS};
 use crate::collector::Key;
 use crate::render::{auto_scale, big_digits, merge_braille, render_line, render_rows, resample};
@@ -42,23 +43,12 @@ pub fn chart_lines(spec: &Spec, values: &[f64], window_s: f64, w: usize, h: usiz
             };
             Line::from(vec![
                 Span::styled(format!("{axis:>w$} ", w = AXIS_W - 1), Style::new().add_modifier(Modifier::DIM)),
-                Span::styled(row, Style::new().fg(spec.color)),
+                Span::styled(row, Style::new().fg(palette::indicator(spec.key))),
             ])
         })
         .collect()
 }
 
-/// Couleurs des cœurs du CPU (les mêmes que l'interface Web, thème sombre).
-pub const CORE_COLORS: [Color; 8] = [
-    Color::Rgb(96, 165, 250),
-    Color::Rgb(248, 113, 113),
-    Color::Rgb(52, 211, 153),
-    Color::Rgb(251, 191, 36),
-    Color::Rgb(167, 139, 250),
-    Color::Rgb(34, 211, 238),
-    Color::Rgb(244, 114, 182),
-    Color::Rgb(163, 230, 53),
-];
 
 /// Courbes superposées, une par cœur et une couleur chacune ; même axe que la courbe unique.
 pub fn chart_lines_cores(spec: &Spec, cores: &[Vec<f64>], window_s: f64, w: usize, h: usize) -> Vec<Line<'static>> {
@@ -97,7 +87,7 @@ pub fn chart_lines_cores(spec: &Spec, cores: &[Vec<f64>], window_s: f64, w: usiz
 }
 
 fn core_span(owner: Option<usize>, text: String) -> Span<'static> {
-    owner.map_or_else(|| Span::raw(text.clone()), |i| Span::styled(text.clone(), Style::new().fg(CORE_COLORS[i % CORE_COLORS.len()])))
+    owner.map_or_else(|| Span::raw(text.clone()), |i| Span::styled(text.clone(), Style::new().fg(palette::core(i))))
 }
 
 pub const BAR_BG: Color = Color::Rgb(0, 0, 128); // barre d'en-tête / pied de page (comme Textual)
@@ -164,7 +154,7 @@ fn draw_disks(frame: &mut Frame, app: &App, area: Rect) {
     let bar_w = (area.width as usize).saturating_sub(2 + NAME_W + 1 + text_w + 1).max(4);
     for (d, text) in app.disks().iter().zip(&texts) {
         let fill = ((d.percent() / 100.0 * bar_w as f64).round() as usize).min(bar_w);
-        let color = if d.percent() >= DISK_BAD_PERCENT { Color::Red } else if d.percent() >= DISK_WARN_PERCENT { Color::Yellow } else { Color::Green };
+        let color = if d.percent() >= DISK_BAD_PERCENT { palette::bad() } else if d.percent() >= DISK_WARN_PERCENT { palette::warn() } else { palette::ok() };
         let name: String = d.mount.chars().take(NAME_W).collect();
         lines.push(Line::from(vec![
             Span::raw(format!("{name:<NAME_W$} ")),
@@ -196,7 +186,7 @@ fn draw_lane(frame: &mut Frame, spec: &Spec, view: &LaneView, area: Rect) {
     if per_core {
         title.push(Span::raw("  "));
         for i in 0..view.cores.len() {
-            title.push(Span::styled("●", Style::new().fg(CORE_COLORS[i % CORE_COLORS.len()])));
+            title.push(Span::styled("●", Style::new().fg(palette::core(i))));
             title.push(Span::styled(format!("{} ", i + 1), dim));
         }
     }
@@ -401,8 +391,17 @@ mod tests {
         assert_eq!(lines.len(), 8);
         let used: std::collections::HashSet<_> =
             lines.iter().flat_map(|l| l.spans.iter()).filter(|s| s.content.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))).filter_map(|s| s.style.fg).collect();
-        for c in &CORE_COLORS[..4] {
-            assert!(used.contains(c), "couleur {c:?} absente du tracé");
+        for c in (0..4).map(palette::core) {
+            assert!(used.contains(&c), "couleur {c:?} absente du tracé");
+        }
+    }
+
+    #[test]
+    fn each_curve_takes_its_indicator_color_from_the_web_palette() {
+        for spec in SPECS.iter().filter(|s| !s.bars) {
+            let lines = chart_lines(spec, &[10.0; 60], 60.0, 30, 4);
+            let used: std::collections::HashSet<_> = lines.iter().flat_map(|l| l.spans.iter()).filter(|s| s.content.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))).filter_map(|s| s.style.fg).collect();
+            assert_eq!(used.into_iter().collect::<Vec<_>>(), vec![palette::indicator(spec.key)], "{}", spec.key.id());
         }
     }
 
@@ -418,7 +417,7 @@ mod tests {
     fn a_core_without_any_measure_draws_nothing() {
         let lines = chart_lines_cores(&SPECS[0], &[vec![f64::NAN; 60], vec![40.0; 60]], 60.0, 30, 4);
         let used: Vec<_> = lines.iter().flat_map(|l| l.spans.iter()).filter(|s| s.content.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))).filter_map(|s| s.style.fg).collect();
-        assert!(!used.is_empty() && used.iter().all(|c| *c == CORE_COLORS[1]));
+        assert!(!used.is_empty() && used.iter().all(|c| *c == palette::core(1)));
     }
 
     #[test]

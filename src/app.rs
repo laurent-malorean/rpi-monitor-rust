@@ -2,7 +2,6 @@
 
 use crate::collector::{History, Key};
 use crate::sensors::{DiskUsage, ProcessRam, Throttle};
-use ratatui::style::Color;
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy)]
@@ -10,7 +9,6 @@ pub struct Spec {
     pub key: Key,
     pub title: &'static str,
     pub unit: &'static str,
-    pub color: Color,
     pub decimals: usize,
     pub fixed: Option<(f64, f64)>, // échelle fixe, sinon auto
     pub min_span: f64,             // amplitude minimale en échelle auto
@@ -19,8 +17,9 @@ pub struct Spec {
     pub compact: bool,             // sans gros chiffre : ligne plus basse
 }
 
-const fn spec(key: Key, title: &'static str, unit: &'static str, color: Color) -> Spec {
-    Spec { key, title, unit, color, decimals: 1, fixed: None, min_span: 10.0, bars: false, step_s: 1.0, compact: false }
+/// Couleur d'un indicateur : `palette::indicator`, tirée de la page Web.
+const fn spec(key: Key, title: &'static str, unit: &'static str) -> Spec {
+    Spec { key, title, unit, decimals: 1, fixed: None, min_span: 10.0, bars: false, step_s: 1.0, compact: false }
 }
 
 /// Occupation d'un disque à partir de laquelle il passe en alerte, puis en critique (en %).
@@ -47,19 +46,19 @@ pub fn fmt_memory(mb: f64) -> String {
 }
 
 pub const SPECS: [Spec; 8] = [
-    Spec { decimals: 0, fixed: Some((0.0, 100.0)), ..spec(Key::Cpu, "CPU", "%", Color::Green) },
-    Spec { decimals: 0, fixed: Some((0.0, 100.0)), ..spec(Key::Ram, "RAM", "%", Color::Magenta) },
-    Spec { decimals: 0, fixed: Some((0.0, 100.0)), ..spec(Key::Swap, "Swap", "%", Color::LightMagenta) },
-    Spec { decimals: 0, min_span: 400.0, ..spec(Key::Freq, "Fréquence", "MHz", Color::Cyan) },
-    Spec { decimals: 0, min_span: 2.0, ..spec(Key::Power, "Consommation", "W", Color::LightYellow) },
-    Spec { decimals: 1, min_span: 10.0, ..spec(Key::Temp, "Température", "°C", Color::Red) },
-    Spec { bars: true, fixed: Some((0.0, 1.0)), step_s: 10.0, ..spec(Key::Fan, "Ventilateur", "tr/min", Color::Yellow) },
+    Spec { decimals: 0, fixed: Some((0.0, 100.0)), ..spec(Key::Cpu, "CPU", "%") },
+    Spec { decimals: 0, fixed: Some((0.0, 100.0)), ..spec(Key::Ram, "RAM", "%") },
+    Spec { decimals: 0, fixed: Some((0.0, 100.0)), ..spec(Key::Swap, "Swap", "%") },
+    Spec { decimals: 0, min_span: 400.0, ..spec(Key::Freq, "Fréquence", "MHz") },
+    Spec { decimals: 0, min_span: 2.0, ..spec(Key::Power, "Consommation", "W") },
+    Spec { decimals: 1, min_span: 10.0, ..spec(Key::Temp, "Température", "°C") },
+    Spec { bars: true, fixed: Some((0.0, 1.0)), step_s: 10.0, ..spec(Key::Fan, "Ventilateur", "tr/min") },
     Spec {
         bars: true,
         fixed: Some((0.0, 1.0)),
         step_s: 10.0,
         compact: true,
-        ..spec(Key::Throttle, "Throttling", "flags", Color::LightRed)
+        ..spec(Key::Throttle, "Throttling", "flags")
     },
 ];
 
