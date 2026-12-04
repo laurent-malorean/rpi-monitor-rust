@@ -34,18 +34,11 @@ fn error(status: u16, msg: impl Into<String>) -> Response {
     json_response(status, json!({ "error": msg.into() }))
 }
 
-/// (identifiant JSON, libellé, unité)
+/// (identifiant JSON, libellé, unité de `value`) tirés de la description unique des indicateurs.
+/// Ventilateur et throttling : `value` est une part du temps, donc sans unité.
 fn meta(key: Key) -> (&'static str, &'static str, &'static str) {
-    match key {
-        Key::Cpu => (key.id(), "CPU", "%"),
-        Key::Freq => (key.id(), "Fréquence", "MHz"),
-        Key::Power => (key.id(), "Consommation", "W"),
-        Key::Ram => (key.id(), "RAM", "%"),
-        Key::Swap => (key.id(), "Swap", "%"),
-        Key::Temp => (key.id(), "Température", "°C"),
-        Key::Fan => (key.id(), "Ventilateur", ""),
-        Key::Throttle => (key.id(), "Throttling", ""),
-    }
+    let s = crate::app::SPECS.iter().find(|s| s.key == key).expect("chaque indicateur a sa description");
+    (key.id(), s.title, if s.bars { "" } else { s.unit })
 }
 
 fn lock(h: &Mutex<History>) -> std::sync::MutexGuard<'_, History> {
@@ -264,6 +257,17 @@ mod tests {
         assert_eq!((cpu["label"].as_str(), cpu["unit"].as_str(), cpu["value"].as_f64()), (Some("CPU"), Some("%"), Some(39.0)));
         assert!(v["metrics"]["ram"]["value"].is_null()); // jamais 0
         assert_eq!(v["metrics"].as_object().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn labels_and_units_come_from_the_single_indicator_description() {
+        let (_, v) = get(&filled(), "/api/v1/metrics/current", 1030.0);
+        for s in crate::app::SPECS {
+            let m = &v["metrics"][s.key.id()];
+            // indicateurs d'activité : la valeur est une part du temps, sans unité
+            let unit = if s.bars { "" } else { s.unit };
+            assert_eq!((m["label"].as_str(), m["unit"].as_str()), (Some(s.title), Some(unit)), "{}", s.key.id());
+        }
     }
 
     #[test]

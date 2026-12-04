@@ -36,10 +36,10 @@ pub fn fmt_memory(mb: f64) -> String {
 
 pub const SPECS: [Spec; 8] = [
     Spec { decimals: 0, fixed: Some((0.0, 100.0)), ..spec(Key::Cpu, "CPU", "%", Color::Green) },
-    Spec { decimals: 1, fixed: Some((0.0, 100.0)), ..spec(Key::Ram, "RAM", "%", Color::Magenta) },
-    Spec { decimals: 1, fixed: Some((0.0, 100.0)), ..spec(Key::Swap, "Swap", "%", Color::LightMagenta) },
+    Spec { decimals: 0, fixed: Some((0.0, 100.0)), ..spec(Key::Ram, "RAM", "%", Color::Magenta) },
+    Spec { decimals: 0, fixed: Some((0.0, 100.0)), ..spec(Key::Swap, "Swap", "%", Color::LightMagenta) },
     Spec { decimals: 0, min_span: 400.0, ..spec(Key::Freq, "Fréquence", "MHz", Color::Cyan) },
-    Spec { decimals: 2, min_span: 2.0, ..spec(Key::Power, "Consommation", "W", Color::LightYellow) },
+    Spec { decimals: 0, min_span: 2.0, ..spec(Key::Power, "Consommation", "W", Color::LightYellow) },
     Spec { decimals: 1, min_span: 10.0, ..spec(Key::Temp, "Température", "°C", Color::Red) },
     Spec { bars: true, fixed: Some((0.0, 1.0)), step_s: 10.0, ..spec(Key::Fan, "Ventilateur", "tr/min", Color::Yellow) },
     Spec {
@@ -218,6 +218,38 @@ mod tests {
 
     fn cpu(h: &Arc<Mutex<History>>, ts: f64, v: f64) {
         h.lock().unwrap().record_slow(ts, &Readings { cpu: Some(v), ..Default::default() });
+    }
+
+    /// Décimales de chaque indicateur dans la page Web (`METRICS` de `web/app.js`).
+    fn web_decimals() -> Vec<(String, usize)> {
+        let js = include_str!("../web/app.js");
+        let block = &js[js.find("const METRICS = [").expect("METRICS absent de web/app.js")..];
+        let block = &block[..block.find("];").expect("METRICS non fermé")];
+        block
+            .lines()
+            .filter_map(|l| {
+                let id = l.split("id: '").nth(1)?.split('\'').next()?.to_string();
+                let d = l.split("decimals: ").nth(1)?.trim_end_matches([' ', '}', ',']).parse().ok()?;
+                Some((id, d))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn terminal_and_web_show_the_same_decimals() {
+        let web = web_decimals();
+        assert_eq!(web.len(), SPECS.len(), "chaque indicateur est décrit dans la page Web");
+        for s in SPECS.iter().filter(|s| !s.bars) {
+            let w = web.iter().find(|(id, _)| id == s.key.id()).map(|(_, d)| *d);
+            assert_eq!(w, Some(s.decimals), "décimales de {} : terminal {} / Web {:?}", s.key.id(), s.decimals, w);
+        }
+    }
+
+    #[test]
+    fn ram_swap_and_power_are_shown_without_decimals() {
+        for k in [Key::Ram, Key::Swap, Key::Power] {
+            assert_eq!(SPECS.iter().find(|s| s.key == k).map(|s| s.decimals), Some(0), "{}", k.id());
+        }
     }
 
     #[test]

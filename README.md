@@ -166,7 +166,7 @@ Pour ajouter une métrique : une méthode dans `Sensors`, une série dans `Histo
 
 ## État du projet
 
-- Plus de 180 tests automatiques, qui ne nécessitent aucun Raspberry Pi (les lectures `/sys` et `/proc` sont testées sur des arbres de fichiers simulés ; le serveur est testé avec de vraies sockets sur un port éphémère ; la logique de l'interface Web est testée avec Node si présent).
+- Plus de 240 tests automatiques, qui ne nécessitent aucun Raspberry Pi (les lectures `/sys` et `/proc` sont testées sur des arbres de fichiers simulés ; le serveur est testé avec de vraies sockets sur un port éphémère ; la logique de l'interface Web est testée avec Node si présent).
 - Le mode démo a été vérifié dans un vrai terminal sur Mac, et la compilation croisée pour le Pi fonctionne.
 - Le service et l'interface Web tournent sur un vrai Raspberry Pi 5 (capture ci-dessus) ; ils ont aussi été vérifiés sur Mac en mode démo (navigateur ordinateur et téléphone, perte de connexion, arrêt par SIGTERM).
 - **À valider** : l'exécution complète sur un vrai Raspberry Pi 5 (chemins sysfs, `vcgencmd`, service systemd), la mesure de la consommation CPU / RAM / disque du service, et la comparaison de performances avec la version Python (mémoire, CPU, démarrage).
@@ -178,6 +178,6 @@ Pour ajouter une métrique : une méthode dans `Sensors`, une série dans `Histo
 - [docs/kb_dev.md](docs/kb_dev.md) : les bonnes pratiques relevées au fil du développement.
 - [docs/install.md](docs/install.md) : poste de développement (Mac) et compilation pour le Pi.
 - [docs/deploy-linux.md](docs/deploy-linux.md) : déploiement du service sur Linux (systemd, mot de passe, port, tunnel).
-- [docs/design-system.md](docs/design-system.md) : palette, niveaux d'alerte et composants de l'interface.
+- [docs/design-system.md](docs/design-system.md) : palette, niveaux d’alerte, composants de l’interface et règles d’affichage des indicateurs.
 - [docs/travail-en-branches.md](docs/travail-en-branches.md) : une branche et un dossier de travail (`git worktree`) par tâche.
 - [docs/architecture.md](docs/architecture.md) : architecture du moteur, de l'API et de la sécurité.

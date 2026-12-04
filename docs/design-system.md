@@ -18,6 +18,13 @@ Règles communes de l'interface Web (`web/`) et, à terme, de l'interface termin
 - Normal, alerte, critique : `--ok`, `--warn`, `--bad`.
 - Disques : alerte dès 80 % d'occupation, critique dès 90 % (`diskLevel`).
 
+## Indicateurs
+
+- Libellés, unités et décimales sont décrits une seule fois, dans `SPECS` (`src/app.rs`) ; l'API en tire libellés et unités.
+- Décimales : aucune pour CPU, RAM, Swap, Fréquence et Consommation ; une pour la Température.
+- Ventilateur : vitesse en tr/min. Dans l'API, la valeur du ventilateur et du throttling est une part du temps, donc sans unité.
+- La page Web garde encore sa propre liste (`METRICS` de `web/app.js`) : un test vérifie qu'elle a les mêmes décimales que le terminal.
+
 ## Composants (`web/app.js`, styles en fin de `web/styles.css`)
 
 - **`card(id, titre, …contenu)`** : carte titrée ; même structure pour les indicateurs et les blocs (Disques, Top RAM).
@@ -34,5 +41,6 @@ Chaque composant est testé dans `web/app.test.js`, avec un DOM minimal simulé.
 
 ## À venir
 
-- Une description unique des indicateurs (libellé, unité, décimales, couleur, ordre) partagée par le terminal et le Web.
+- La page Web reçoit cette description au lieu de sa propre liste (choix à faire : données insérées dans la page ou route d'API dédiée).
+- Arrondi commun : au supérieur (Web aujourd'hui) ou au plus proche (terminal aujourd'hui), à décider.
 - Le terminal lit la même palette (aujourd'hui ses couleurs sont déclarées à part).
