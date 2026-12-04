@@ -108,6 +108,7 @@ JSON, lecture seule, protégée par la session (sauf `health`) :
 | `GET /api/v1/metrics/history?period=&key=` | courbes horodatées |
 | `GET /api/v1/metrics/stats?period=&key=` | min / max / moyenne |
 | `GET /api/v1/metrics/events?period=` | événements ventilateur et throttling |
+| `GET /api/v1/diagnostic` | rapport de diagnostic en Markdown (version, état, capteurs, sauvegarde, serveur, consommation du moniteur, derniers événements), à copier pour un humain ou une IA ; sans secret ni chemin. Une fois connecté, l'ouvrir dans le navigateur |
 
 ## Deux modes de capteurs
 

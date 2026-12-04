@@ -34,6 +34,25 @@ Seul le dernier relevé est gardé, sans historique.
 
 Le coût de ce relevé sur le Pi n'a pas encore été mesuré : il faudra le faire pendant l'essai de 48 h.
 
+## Rapport de diagnostic
+
+`GET /api/v1/diagnostic` renvoie un rapport en Markdown. Il est réservé aux utilisateurs connectés : une fois connecté à la page, ouvrir `http://<adresse>/api/v1/diagnostic` dans le navigateur, puis copier le texte. Le rapport n'est jamais envoyé nulle part automatiquement.
+
+Il contient :
+
+- la version (avec le commit), le système, le mode (réel ou démonstration) et l'authentification ;
+- l'état global, les démarrages de la machine et du service, et le début de l'historique ;
+- l'état de chaque capteur : à jour, figé ou jamais mesuré ;
+- la dernière réussite et le dernier échec de la sauvegarde ;
+- les compteurs du serveur et la consommation du moniteur ;
+- les 50 derniers événements du journal technique.
+
+Les heures sont en UTC, pour éviter toute ambiguïté chez un lecteur d'un autre fuseau.
+
+Le rapport est construit à partir d'une liste fermée de champs. Il réutilise l'état de santé détaillé, donc les mêmes règles que la route de santé. Le message d'erreur de la sauvegarde, qui contient un chemin, n'y figure pas : seule son heure est donnée.
+
+La taille du rapport est bornée : des sections fixes et 50 événements au plus, soit moins de 16 ko, ce que vérifie un test. Un test piégé vérifie aussi qu'un message d'erreur contenant un chemin, un jeton et un mot de passe ne passe pas dans le rapport.
+
 ## Journal technique
 
 ### Où le lire

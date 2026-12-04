@@ -56,6 +56,11 @@ impl Auth {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Faux avec `--no-auth`.
+    pub fn is_enabled(&self) -> bool {
+        self.password.is_some()
+    }
+
     pub fn login(&self, candidate: &str, now: f64) -> Login {
         let Some(password) = &self.password else { return Login::Denied };
         let mut st = self.state();

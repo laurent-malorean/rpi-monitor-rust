@@ -41,6 +41,7 @@ Palette, niveaux d'alerte, composants et règles d'affichage des indicateurs : `
 | `GET /metrics/history?period=&key=&max_points=` | points `[ts, moyenne, min, max]`, rééchantillonnés à `max_points` (600 par défaut) en gardant pics et trous |
 | `GET /metrics/stats?period=&key=` | min / max / moyenne sur la période |
 | `GET /metrics/events?period=` | intervalles d'activité du ventilateur et du throttling |
+| `GET /diagnostic` | rapport de diagnostic en Markdown (`text/markdown`), construit par `server/diagnostic.rs` à partir de l'état de santé détaillé (mêmes règles), de la disponibilité et des 50 derniers événements du journal ; voir [observabilite.md](observabilite.md) |
 | `POST /login`, `POST /logout` | session |
 
 Toute méthode autre que GET sur les données est refusée (405) : aucun client ne peut agir sur le matériel.

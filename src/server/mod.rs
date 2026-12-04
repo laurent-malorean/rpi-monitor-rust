@@ -3,6 +3,7 @@
 pub mod api;
 pub mod auth;
 pub mod config;
+pub mod diagnostic;
 pub mod http;
 
 pub use http::{HttpCounters, HttpStats, MAX_CONNECTIONS};
@@ -104,6 +105,13 @@ pub fn route(shared: &Shared, req: &Request, now: f64) -> Response {
         }
         _ if !path.starts_with("/api/") => json_msg(404, json!({ "error": "introuvable" })),
         _ if !shared.auth.is_valid(token, now) => json_msg(401, json!({ "error": "authentification requise" })),
+        ("GET", "/api/v1/diagnostic") => {
+            let text = {
+                let h = shared.history.lock().unwrap_or_else(|e| e.into_inner());
+                diagnostic::report(&h, &shared.info, now, shared.http.counters(), shared.auth.is_enabled(), &crate::journal::recent())
+            };
+            plain(200, "text/markdown; charset=utf-8", &text)
+        }
         _ => api::handle(req.method, req.url, &shared.history, &shared.info, now),
     }
 }
@@ -122,7 +130,9 @@ fn serve_one(shared: &Shared, request: &RawRequest) -> Reply {
     let https = request.header("X-Forwarded-Proto").is_some_and(|f| f.eq_ignore_ascii_case("https"));
     let req = Request { method: &request.method, url: &request.target, cookie: request.header("Cookie"), body: &request.body, https };
     let r = route(shared, &req, now_s());
-    let cache = if r.content_type.starts_with("application/") { "no-store" } else { "no-cache" };
+    // données (JSON, rapport de diagnostic) jamais en cache ; fichiers de la page revalidés
+    let page = ["text/html", "text/css", "text/javascript"].iter().any(|t| r.content_type.starts_with(t));
+    let cache = if page { "no-cache" } else { "no-store" };
     let mut headers = vec![
         ("Content-Type", r.content_type.to_string()),
         ("Cache-Control", cache.to_string()),
@@ -232,6 +242,18 @@ mod tests {
             assert_eq!(route(&s, &req("GET", url, None, b""), 1.0).status, 401, "{url}");
         }
         assert_eq!(route(&s, &req("GET", "/api/v1/metrics/current", Some("rpi_session=forged"), b""), 1.0).status, 401);
+    }
+
+    #[test]
+    fn the_diagnostic_report_requires_a_session_and_is_markdown() {
+        let s = shared(Some("pw"));
+        assert_eq!(route(&s, &req("GET", "/api/v1/diagnostic", None, b""), 1.0).status, 401);
+        let c = cookie_of(&route(&s, &req("POST", "/api/v1/login", None, br#"{"password":"pw"}"#), 1.0));
+        let r = route(&s, &req("GET", "/api/v1/diagnostic", Some(&c), b""), 2.0);
+        assert_eq!((r.status, r.content_type), (200, "text/markdown; charset=utf-8"));
+        let text = String::from_utf8(r.body).unwrap();
+        assert!(text.starts_with("# RPi Monitor — Diagnostic") && text.contains("- Authentification : active"), "{text}");
+        assert!(!text.contains("pw\n") && !text.contains(&c), "ni mot de passe ni cookie");
     }
 
     #[test]
