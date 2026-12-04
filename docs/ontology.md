@@ -16,6 +16,8 @@
 | Fenêtre d'affichage | Durée visible sur la courbe (1, 5 ou 30 min), indépendante de l'historique conservé. | `src/app.rs` (`WINDOWS`) |
 | Ventilateur actif | Le ventilateur est demandé ou tourne : état de refroidissement, PWM ou vitesse mesurée > 0. | `src/sensors/mod.rs` (`FanReading::active`) |
 | Période de 10 s | Intervalle d'agrégation du ventilateur : une seule activation suffit à la marquer. | `src/history.rs` (`BucketSeries`) |
+| Santé du service | Distingue « en marche » de « fonctionne vraiment » : opérationnel (mesures récentes, sauvegardes réussies), dégradé (un capteur figé, ou la dernière sauvegarde a échoué) ou inconnu (aucune mesure depuis le démarrage). Un capteur jamais mesuré est absent de la machine, pas figé. La page Web affiche un bandeau quand le service est dégradé. | `src/server/api.rs` (`health`), `web/app.js` (`healthMessage`) |
+| Capteur figé | Capteur déjà mesuré mais sans nouvelle mesure depuis plus de 60 s (relevés toutes les secondes, ventilateur deux fois par seconde). | `src/server/api.rs` (`STALE_AFTER_S`), `src/collector.rs` (`last_seen`) |
 | Mesure indisponible | Capteur absent ou illisible : affiché `--`, jamais compté comme 0. | `src/history.rs` (NaN) |
 | Throttling | Le firmware du Pi bride ou signale un problème : sous-tension, fréquence bridée, throttle, limite de température. « En cours » ≠ « survenu depuis le boot ». Un benchmark pendant un throttling n'est pas fiable. | `src/sensors/mod.rs` (`parse_throttled`, `Throttle`) |
 | Consommation | Puissance électrique estimée du Pi (W) : somme tension × courant des rails du PMIC. Estimation, hors entrée 5 V et pertes. | `src/sensors/linux.rs` (`parse_pmic_power`) |

@@ -1,5 +1,45 @@
 {
   "demo": false,
+  "save": {
+    "last_error": "écriture impossible : disque plein",
+    "last_error_ts": 1699999970.0,
+    "last_ok_ts": 1699999980.0
+  },
+  "sensors": {
+    "cpu": {
+      "frozen": false,
+      "last_ts": 1699999990.0
+    },
+    "fan": {
+      "frozen": false,
+      "last_ts": 1699999990.0
+    },
+    "freq": {
+      "frozen": false,
+      "last_ts": 1699999990.0
+    },
+    "power": {
+      "frozen": false,
+      "last_ts": 1699999990.0
+    },
+    "ram": {
+      "frozen": false,
+      "last_ts": 1699999990.0
+    },
+    "swap": {
+      "frozen": false,
+      "last_ts": 1699999990.0
+    },
+    "temp": {
+      "frozen": false,
+      "last_ts": 1699999990.0
+    },
+    "throttle": {
+      "frozen": false,
+      "last_ts": 1699999990.0
+    }
+  },
+  "state": "operationnel",
   "status": "ok",
   "uptime_s": 3600.0,
   "version": "0.0.0 exemple"

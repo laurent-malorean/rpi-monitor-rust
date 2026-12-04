@@ -83,7 +83,12 @@ pub fn route(shared: &Shared, req: &Request, now: f64) -> Response {
             "/" | "/index.html" => return index_page(),
             "/styles.css" => return plain(200, "text/css; charset=utf-8", STYLES_CSS),
             "/app.js" => return plain(200, "text/javascript; charset=utf-8", APP_JS),
-            "/api/v1/health" => return api::handle("GET", req.url, &shared.history, &shared.info, now),
+            "/api/v1/health" => {
+                // l'état global est public (supervision externe) ; le détail demande une session
+                let detailed = shared.auth.is_valid(req.cookie.and_then(auth::token_from_cookie).unwrap_or(""), now);
+                let h = shared.history.lock().unwrap_or_else(|e| e.into_inner());
+                return json_msg(200, api::health(&h, &shared.info, now, detailed));
+            }
             _ => {}
         }
     }
@@ -201,6 +206,19 @@ mod tests {
             assert_eq!(r.status, 200, "{url}");
             assert!(r.content_type.starts_with(ct), "{url}");
         }
+    }
+
+    #[test]
+    fn health_details_require_a_session() {
+        let s = shared(Some("pw"));
+        let body = |r: Response| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap();
+        let public = body(route(&s, &req("GET", "/api/v1/health", None, b""), 1.0));
+        assert!(public["state"].is_string() && public.get("sensors").is_none());
+        let c = cookie_of(&route(&s, &req("POST", "/api/v1/login", None, br#"{"password":"pw"}"#), 1.0));
+        let private = body(route(&s, &req("GET", "/api/v1/health", Some(&c), b""), 2.0));
+        assert!(private["sensors"].is_object());
+        let open = shared(None); // --no-auth : tout est déjà lisible sans session
+        assert!(body(route(&open, &req("GET", "/api/v1/health", None, b""), 1.0))["sensors"].is_object());
     }
 
     #[test]

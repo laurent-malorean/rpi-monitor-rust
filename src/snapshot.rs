@@ -99,7 +99,8 @@ pub fn load(history: &mut History, dir: &Path) -> Result<bool, String> {
 }
 
 /// Sauvegarde périodique en arrière-plan, plus une dernière à l'arrêt.
-/// Une erreur d'écriture est journalisée mais n'arrête ni la collecte ni la sauvegarde suivante.
+/// Une erreur d'écriture est journalisée mais n'arrête ni la collecte ni la sauvegarde suivante ;
+/// chaque issue (réussite ou échec) est notée dans l'historique, pour la route de santé.
 pub struct Saver {
     stop_tx: Option<Sender<()>>,
     handle: Option<JoinHandle<()>>,
@@ -116,9 +117,12 @@ impl Saver {
                     let h = history.lock().unwrap_or_else(|e| e.into_inner());
                     (h.archive_export(), h.cores_export())
                 };
-                if let Err(e) = write(&data, &cores, &dir) {
+                let outcome = write(&data, &cores, &dir);
+                if let Err(e) = &outcome {
                     eprintln!("{e}");
                 }
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+                history.lock().unwrap_or_else(|e| e.into_inner()).record_save(now, outcome);
                 if stopping {
                     break;
                 }
@@ -266,6 +270,27 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         saver.stop();
         assert!(d.join(FILE).exists());
+    }
+
+    #[test]
+    fn saver_reports_a_failed_save_then_its_recovery() {
+        let d = dir("report").join("later");
+        let h = Arc::new(Mutex::new(history_with_data()));
+        let saver = Saver::start(h.clone(), d.clone(), Duration::from_millis(20));
+        let until = |ok: fn(&crate::collector::SaveStatus) -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                if h.lock().unwrap().save_status().is_some_and(ok) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(until(|s| s.failing() && s.last_error.as_ref().is_some_and(|e| !e.1.is_empty())), "dossier absent : échec noté");
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(until(|s| !s.failing() && s.last_ok.is_some()), "sauvegarde rétablie");
+        saver.stop();
     }
 
     /// Points du CPU relus depuis `dir` : la sauvegarde précédente est-elle intacte ?

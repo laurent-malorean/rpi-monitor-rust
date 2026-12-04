@@ -89,6 +89,18 @@ function nearestPoint(points, ts, step) {
   return best && Math.abs(best[0] - ts) <= step * 2.5 ? best : null;
 }
 
+/** Texte du bandeau d'état dégradé (route de santé), ou null s'il n'y a rien à signaler. */
+function healthMessage(health, metrics) {
+  if (!health || health.state !== 'degrade') return null;
+  const reasons = [];
+  const label = (id) => (metrics || []).find((m) => m.id === id)?.label || id;
+  const frozen = Object.entries(health.sensors || {}).filter(([, s]) => s.frozen).map(([id]) => label(id));
+  if (frozen.length) reasons.push('plus de nouvelle mesure depuis plus d’une minute (' + frozen.join(', ') + ')');
+  const save = health.save;
+  if (save && save.last_error_ts !== null && !(save.last_ok_ts > save.last_error_ts)) reasons.push('la dernière sauvegarde de l’historique a échoué (' + save.last_error + ')');
+  return 'Service dégradé' + (reasons.length ? ' : ' + reasons.join(' ; ') : '') + '.';
+}
+
 function isConnectionLost(lastOkMs, nowMs) {
   return !lastOkMs || nowMs - lastOkMs > LOST_AFTER_MS;
 }
@@ -128,6 +140,7 @@ const state = {
   lastSlow: 0,
   metrics: null, // description des indicateurs reçue du service
   diskLevels: null,
+  health: null, // dernière réponse de la route de santé
 };
 
 function h(tag, props, ...children) {
@@ -404,8 +417,10 @@ function updateStatus() {
   st.className = 'status ' + (state.needLogin ? '' : lost ? 'lost' : 'ok');
   document.getElementById('status-text').textContent = state.needLogin ? 'Connexion requise' : lost ? 'Connexion perdue' : 'Connecté';
   const banner = document.getElementById('banner');
-  banner.hidden = state.needLogin || !lost;
-  banner.textContent = state.lastOk ? 'Connexion avec le serveur perdue : nouvelle tentative chaque seconde. Les valeurs affichées ne sont plus à jour.' : 'Impossible de joindre le serveur.';
+  const degraded = lost ? null : healthMessage(state.health, state.metrics);
+  banner.hidden = state.needLogin || !(lost || degraded);
+  banner.className = degraded ? 'banner warn' : 'banner';
+  banner.textContent = degraded || (state.lastOk ? 'Connexion avec le serveur perdue : nouvelle tentative chaque seconde. Les valeurs affichées ne sont plus à jour.' : 'Impossible de joindre le serveur.');
   document.getElementById('app').classList.toggle('stale', lost && !state.needLogin);
 }
 
@@ -433,11 +448,14 @@ const refreshCurrent = () => guarded('current', async () => {
 
 const refreshSlow = () => guarded('slow', async () => {
   const p = state.period;
-  const [history, stats, events] = await Promise.all([
+  const [history, stats, events, health] = await Promise.all([
     api('api/v1/metrics/history?period=' + p),
     api('api/v1/metrics/stats?period=' + p),
     api('api/v1/metrics/events?period=' + p),
+    api('api/v1/health'),
   ]);
+  state.health = health;
+  document.getElementById('version').textContent = 'v' + health.version;
   if (p !== state.period) return; // la période a changé pendant la requête
   Object.assign(state, { history, stats, events, lastSlow: Date.now() });
   render();
@@ -507,7 +525,7 @@ function start() {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { state, render, emptyState, card, list, meter, diskLevel, fmtMemory, coreColor, coreLabel, nearestPoint, fmtValue, fmt, segments, extent, isConnectionLost, formatDuration, pathFor, eventLines, PERIODS, DEFAULT_PERIOD };
+  module.exports = { state, render, healthMessage, emptyState, card, list, meter, diskLevel, fmtMemory, coreColor, coreLabel, nearestPoint, fmtValue, fmt, segments, extent, isConnectionLost, formatDuration, pathFor, eventLines, PERIODS, DEFAULT_PERIOD };
 } else {
   start();
 }

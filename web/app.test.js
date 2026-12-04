@@ -173,6 +173,18 @@ const tests = {
     const health = example('health');
     assert.equal(typeof health.version, 'string');
   },
+  'healthMessage : rien quand tout va bien ou au démarrage, sinon ce qui ne va pas'() {
+    const metrics = example('metrics').metrics;
+    const ok = example('health');
+    assert.equal(ok.state, 'operationnel');
+    assert.equal(t.healthMessage(ok, metrics), null);
+    assert.equal(t.healthMessage({ ...ok, state: 'inconnu' }, metrics), null);
+    const frozen = { ...ok, state: 'degrade', sensors: { ...ok.sensors, cpu: { last_ts: 1, frozen: true }, temp: { last_ts: 1, frozen: true } } };
+    assert.equal(t.healthMessage(frozen, metrics), 'Service dégradé : plus de nouvelle mesure depuis plus d’une minute (CPU, Température).');
+    const failing = { ...ok, state: 'degrade', save: { last_ok_ts: 1, last_error_ts: 2, last_error: 'disque plein' } };
+    assert.equal(t.healthMessage(failing, metrics), 'Service dégradé : la dernière sauvegarde de l’historique a échoué (disque plein).');
+    assert.equal(t.healthMessage({ state: 'degrade' }, metrics), 'Service dégradé.', 'sans détail (pas de session)');
+  },
   'eventLines : plus récents d abord, limités'() {
     const ev = Array.from({ length: 8 }, (_, i) => ({ start: i * 100, end: i * 100 + 60, peak: 1 }));
     const lines = t.eventLines(ev, 5);

@@ -89,6 +89,22 @@ pub struct History {
     disks: Vec<DiskUsage>,    // idem
     archive: [Series; 8], // 48 h horodatées, indexées comme `Key::ALL`
     cores: Vec<Series>,   // 48 h par cœur de CPU, créées au fur et à mesure
+    seen: [Option<f64>; 8], // heure de la dernière mesure de chaque indicateur, indexée comme `Key::ALL`
+    save: Option<SaveStatus>, // aucune sauvegarde configurée tant qu'aucune n'a été tentée
+}
+
+/// Issue des sauvegardes de l'historique : dernière réussite, dernier échec (heure, message).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SaveStatus {
+    pub last_ok: Option<f64>,
+    pub last_error: Option<(f64, String)>,
+}
+
+impl SaveStatus {
+    /// Vrai tant que le dernier essai de sauvegarde a échoué.
+    pub fn failing(&self) -> bool {
+        self.last_error.as_ref().is_some_and(|(t, _)| self.last_ok.is_none_or(|ok| *t > ok))
+    }
 }
 
 fn ring_index(key: Key) -> Option<usize> {
@@ -117,13 +133,39 @@ impl History {
             disks: vec![],
             archive: std::array::from_fn(|_| Series::new(ARCHIVE_STEP_S, ARCHIVE_S)),
             cores: vec![],
+            seen: [None; 8],
+            save: None,
         }
+    }
+
+    /// Heure (s, epoch) de la dernière mesure réussie d'un indicateur ; `None` s'il n'a jamais été mesuré.
+    pub fn last_seen(&self, key: Key) -> Option<f64> {
+        self.seen[key.index()]
+    }
+
+    fn mark_seen(&mut self, key: Key, ts: f64, measured: bool) {
+        if measured {
+            self.seen[key.index()] = Some(ts);
+        }
+    }
+
+    pub fn record_save(&mut self, ts: f64, outcome: Result<(), String>) {
+        let s = self.save.get_or_insert_with(SaveStatus::default);
+        match outcome {
+            Ok(()) => s.last_ok = Some(ts),
+            Err(e) => s.last_error = Some((ts, e)),
+        }
+    }
+
+    pub fn save_status(&self) -> Option<&SaveStatus> {
+        self.save.as_ref()
     }
 
     pub fn record_fast(&mut self, ts: f64, fan: Option<FanReading>) {
         let active = fan.and_then(|f| f.active());
         self.fan.add(ts, active);
         self.archive[Key::Fan.index()].add(ts, active.map(f64::from));
+        self.mark_seen(Key::Fan, ts, active.is_some());
         self.fan_last = fan;
     }
 
@@ -151,6 +193,7 @@ impl History {
             .into_iter()
             .zip([r.cpu, r.freq, r.power, r.ram, r.temp, r.swap]) {
             self.archive[key.index()].add(ts, v);
+            self.mark_seen(key, ts, v.is_some());
         }
         for (i, v) in r.cores.iter().take(MAX_CORES).enumerate() {
             if self.core_rings.len() <= i {
@@ -165,6 +208,7 @@ impl History {
         let throttling = r.throttle.as_ref().map(Throttle::active);
         self.throttle.add(ts, throttling);
         self.archive[Key::Throttle.index()].add(ts, throttling.map(f64::from));
+        self.mark_seen(Key::Throttle, ts, throttling.is_some());
         self.throttle_last = r.throttle.clone();
         self.cores_last = r.cores.clone();
     }
@@ -360,6 +404,28 @@ mod tests {
 
     fn slow(cpu: Option<f64>, throttle: Option<Throttle>) -> Readings {
         Readings { cpu, throttle, ..Default::default() }
+    }
+
+    #[test]
+    fn last_measurement_time_is_kept_per_sensor() {
+        let mut h = History::new();
+        assert_eq!(h.last_seen(Key::Cpu), None, "jamais mesuré");
+        h.record_slow(100.0, &slow(Some(5.0), None));
+        h.record_slow(102.0, &slow(None, None)); // lecture en échec : ce n'est pas une mesure
+        h.record_fast(103.0, Some(FanReading { state: Some(0), pwm: None, rpm: None }));
+        assert_eq!(h.last_seen(Key::Cpu), Some(100.0));
+        assert_eq!(h.last_seen(Key::Fan), Some(103.0));
+        assert_eq!(h.last_seen(Key::Throttle), None);
+    }
+
+    #[test]
+    fn save_outcome_keeps_the_last_success_and_the_last_failure() {
+        let mut h = History::new();
+        assert!(h.save_status().is_none(), "aucune sauvegarde configurée");
+        h.record_save(10.0, Err("disque plein".into()));
+        h.record_save(20.0, Ok(()));
+        let s = h.save_status().unwrap();
+        assert_eq!((s.last_ok, s.last_error.clone()), (Some(20.0), Some((10.0, "disque plein".to_string()))));
     }
 
     #[test]

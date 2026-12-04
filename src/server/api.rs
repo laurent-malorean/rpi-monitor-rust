@@ -212,6 +212,36 @@ fn events(h: &History, period_s: f64, now: f64) -> Value {
     json!({ "period_s": period_s, "events": { "fan": ev(Key::Fan), "throttle": ev(Key::Throttle) } })
 }
 
+/// Délai sans nouvelle mesure au-delà duquel un capteur est considéré comme figé (relevés toutes les secondes).
+pub const STALE_AFTER_S: f64 = 60.0;
+
+/// Santé réelle du service : opérationnel, dégradé (capteur figé ou dernière sauvegarde en échec) ou inconnu
+/// (aucune mesure encore). `detailed` ajoute l'état de chaque capteur et des sauvegardes (session ouverte).
+pub fn health(h: &History, info: &Info, now: f64, detailed: bool) -> Value {
+    let frozen = |t: Option<f64>| t.is_some_and(|t| now - t > STALE_AFTER_S);
+    let seen = Key::ALL.map(|k| h.last_seen(k));
+    let state = if seen.iter().all(Option::is_none) {
+        "inconnu"
+    } else if seen.iter().any(|t| frozen(*t)) || h.save_status().is_some_and(|s| s.failing()) {
+        "degrade"
+    } else {
+        "operationnel"
+    };
+    let mut v = json!({ "status": "ok", "state": state, "version": VERSION, "uptime_s": now - info.started_at, "demo": info.demo });
+    if detailed {
+        let sensors: Map<String, Value> = Key::ALL
+            .into_iter()
+            .zip(seen)
+            .map(|(k, t)| (k.id().to_string(), json!({ "last_ts": t, "frozen": frozen(t) })))
+            .collect();
+        v["sensors"] = Value::Object(sensors);
+        v["save"] = h.save_status().map_or(Value::Null, |s| {
+            json!({ "last_ok_ts": s.last_ok, "last_error_ts": s.last_error.as_ref().map(|e| e.0), "last_error": s.last_error.as_ref().map(|e| &e.1) })
+        });
+    }
+    v
+}
+
 /// Traite une requête de l'API ; `now` en secondes epoch.
 pub fn handle(method: &str, url: &str, history_lock: &Mutex<History>, info: &Info, now: f64) -> Response {
     if method != "GET" {
@@ -220,9 +250,7 @@ pub fn handle(method: &str, url: &str, history_lock: &Mutex<History>, info: &Inf
     let (path, q) = split_url(url);
     let parsed = || -> Result<(Vec<Key>, f64), String> { Ok((keys(&q)?, period(&q)?)) };
     match path {
-        "/api/v1/health" => {
-            json_response(200, json!({ "status": "ok", "version": VERSION, "uptime_s": now - info.started_at, "demo": info.demo }))
-        }
+        "/api/v1/health" => json_response(200, health(&lock(history_lock), info, now, false)),
         "/api/v1/metrics" => json_response(200, description()),
         "/api/v1/metrics/current" => json_response(200, current(&lock(history_lock), info, now)),
         "/api/v1/metrics/history" => match parsed().and_then(|(ks, p)| Ok((ks, p, max_points(&q)?))) {
@@ -413,6 +441,48 @@ mod tests {
         assert!(v["events"]["throttle"].as_array().unwrap().is_empty());
     }
 
+    fn health_of(h: &History, now: f64) -> Value {
+        health(h, &info(), now, true)
+    }
+
+    #[test]
+    fn health_is_unknown_before_the_first_measurement() {
+        assert_eq!(health_of(&History::new(), 1000.0)["state"], json!("inconnu"));
+    }
+
+    #[test]
+    fn health_is_operational_with_recent_measurements_and_degraded_once_a_sensor_is_frozen() {
+        let mut h = History::new();
+        h.record_slow(1000.0, &Readings { cpu: Some(5.0), ..Default::default() });
+        assert_eq!(health_of(&h, 1000.0 + STALE_AFTER_S)["state"], json!("operationnel"));
+        let late = health_of(&h, 1000.0 + STALE_AFTER_S + 1.0);
+        assert_eq!(late["state"], json!("degrade"));
+        assert_eq!(late["sensors"]["cpu"], json!({ "last_ts": 1000.0, "frozen": true }));
+        assert_eq!(late["sensors"]["ram"], json!({ "last_ts": null, "frozen": false }), "absent de la machine : pas figé");
+    }
+
+    #[test]
+    fn health_is_degraded_while_the_last_save_failed_and_recovers_after_a_success() {
+        let mut h = History::new();
+        h.record_slow(1000.0, &Readings { cpu: Some(5.0), ..Default::default() });
+        h.record_save(1001.0, Err("disque plein".into()));
+        let v = health_of(&h, 1002.0);
+        assert_eq!(v["state"], json!("degrade"));
+        assert_eq!(v["save"], json!({ "last_ok_ts": null, "last_error_ts": 1001.0, "last_error": "disque plein" }));
+        h.record_save(1002.0, Ok(()));
+        assert_eq!(health_of(&h, 1002.0)["state"], json!("operationnel"));
+    }
+
+    #[test]
+    fn public_health_gives_the_state_without_details() {
+        let mut h = History::new();
+        h.record_slow(1000.0, &Readings { cpu: Some(5.0), ..Default::default() });
+        let v = health(&h, &info(), 2000.0, false);
+        assert_eq!((v["status"].clone(), v["state"].clone()), (json!("ok"), json!("degrade")));
+        assert!(v.get("sensors").is_none() && v.get("save").is_none());
+        assert!(health_of(&h, 2000.0)["save"].is_null(), "sans sauvegarde configurée");
+    }
+
     /// Machine fictive stable : chaque champ de chaque réponse a une valeur (sauf ce qui manque vraiment sur un Pi).
     fn contract_machine() -> Mutex<History> {
         let mut h = History::new();
@@ -437,6 +507,8 @@ mod tests {
             crate::sensors::DiskUsage { mount: "/".into(), total_mb: 59_000.0, used_mb: 12_100.5 },
             crate::sensors::DiskUsage { mount: "/media/sauvegarde".into(), total_mb: 1_900_000.0, used_mb: 1_750_000.0 },
         ]);
+        h.record_save(CONTRACT_NOW - 30.0, Err("écriture impossible : disque plein".into()));
+        h.record_save(CONTRACT_NOW - 20.0, Ok(()));
         h.record_top(vec![
             crate::sensors::ProcessRam { name: "chromium".into(), mb: 512.46, percent: 6.25 },
             crate::sensors::ProcessRam { name: "rpi-monitor".into(), mb: 8.5, percent: 0.1 },
@@ -465,6 +537,9 @@ mod tests {
             let r = handle("GET", url, &h, &started, CONTRACT_NOW);
             assert_eq!(r.status, 200, "{url}");
             let mut live: Value = serde_json::from_slice(&r.body).unwrap();
+            if name == "health" {
+                live = health(&lock(&h), &started, CONTRACT_NOW, true); // la page est connectée : elle reçoit le détail
+            }
             if name == "health" {
                 live["version"] = json!("0.0.0 exemple"); // change à chaque version : seul son type compte
             }
