@@ -4,3 +4,8 @@
 Capture d’écran*.png
 /tmp/*
 !/tmp/.gitkeep
+CLAUDE.local.md
+tmp/
+todo.md
+# Un dossier de travail par tâche (git worktree), jamais versionné
+worktrees/
