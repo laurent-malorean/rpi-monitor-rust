@@ -105,3 +105,34 @@ fn missing_node_fails_when_node_is_required() {
 fn missing_node_is_reported_as_skipped_otherwise() {
     assert!(run_js_tests("node-introuvable-pour-le-test", false).is_none());
 }
+
+/// Feuille de style sans les blocs `:root { … }`, seuls endroits où une couleur littérale est permise (la palette).
+fn strip_palette(css: &str) -> String {
+    let mut out = String::new();
+    let mut rest = css;
+    while let Some(i) = rest.find(":root") {
+        out.push_str(&rest[..i]);
+        let close = rest[i..].find('}').map_or(rest.len(), |j| i + j + 1);
+        rest = &rest[close..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn colors_come_only_from_the_palette_variables() {
+    let css = strip_palette(&web("styles.css"));
+    for (n, line) in css.lines().enumerate() {
+        let hex = line.match_indices('#').any(|(i, _)| line[i + 1..].chars().take_while(char::is_ascii_hexdigit).count() >= 3);
+        let func = ["rgb(", "rgba(", "hsl(", "hsla("].iter().any(|f| line.contains(f));
+        assert!(!hex && !func, "couleur écrite en dur hors de la palette (ligne {}) : {line}", n + 1);
+    }
+}
+
+#[test]
+fn the_palette_check_sees_literal_colors() {
+    // le contrôle lui-même : une couleur hors palette doit être repérée, une dans :root ignorée
+    let sample = ":root { --x: #123456; }\n@media (prefers-color-scheme: dark) {\n  :root { --x: #654321; }\n}\n.a { color: #fff; }";
+    let stripped = strip_palette(sample);
+    assert!(stripped.contains("#fff") && !stripped.contains("#123456") && !stripped.contains("#654321"), "{stripped}");
+}
