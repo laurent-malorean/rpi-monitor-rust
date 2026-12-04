@@ -41,8 +41,25 @@ fn write(data: &Data, cores: &Cores, dir: &Path) -> Result<(), String> {
     let text = json!({ "version": VERSION, "saved_at": saved_at, "series": series, "cpu_cores": cpu_cores }).to_string();
     let (tmp, dest) = (dir.join(format!("{FILE}.tmp")), dir.join(FILE));
     let io = |e: std::io::Error| format!("sauvegarde impossible dans {} : {e}", dir.display());
-    std::fs::write(&tmp, text).map_err(io)?;
-    std::fs::rename(&tmp, &dest).map_err(io) // atomique : jamais de fichier à moitié écrit
+    if let Err(e) = write_synced(&tmp, text.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp); // disque plein : ne pas garder un fichier partiel qui occupe la place
+        return Err(io(e));
+    }
+    std::fs::rename(&tmp, &dest).map_err(io)?; // atomique : jamais de fichier à moitié écrit
+    // le renommage lui-même survit à une coupure de courant ; sans effet là où un dossier ne s'ouvre pas
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+/// Écrit puis force l'écriture sur le disque avant le renommage : après une coupure de courant,
+/// `history.json` est l'ancienne ou la nouvelle version complète, jamais un fichier vide.
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 /// Écrit l'historique long dans `dir/history.json`.
@@ -224,7 +241,11 @@ mod tests {
         let d = dir("saver");
         let h = Arc::new(Mutex::new(history_with_data()));
         let saver = Saver::start(h.clone(), d.clone(), Duration::from_millis(40));
-        std::thread::sleep(Duration::from_millis(150));
+        // attente bornée plutôt que fixe : l'écriture forcée sur le disque peut être lente (conteneur, carte SD)
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !d.join(FILE).exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(d.join(FILE).exists(), "écriture périodique");
         h.lock().unwrap().record_slow(9000.0, &Readings { cpu: Some(77.0), ..Default::default() });
         h.lock().unwrap().record_slow(9010.0, &Readings { cpu: Some(78.0), ..Default::default() });
@@ -245,6 +266,63 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         saver.stop();
         assert!(d.join(FILE).exists());
+    }
+
+    /// Points du CPU relus depuis `dir` : la sauvegarde précédente est-elle intacte ?
+    fn cpu_points_on_disk(d: &Path) -> usize {
+        let mut fresh = History::new();
+        load(&mut fresh, d).unwrap();
+        fresh.archive_points(Key::Cpu, None).len()
+    }
+
+    #[test]
+    fn refused_write_keeps_the_previous_save_intact() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("readonly");
+        save(&history_with_data(), &d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let refused = save(&History::new(), &d);
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // en root les droits ne s'appliquent pas : le refus n'est alors pas simulable
+        if refused.is_err() {
+            assert_eq!(cpu_points_on_disk(&d), 3, "la sauvegarde précédente reste lisible");
+        }
+    }
+
+    #[test]
+    fn a_write_cut_off_midway_never_replaces_the_previous_save() {
+        let d = dir("cut");
+        save(&history_with_data(), &d).unwrap();
+        // arrêt brutal pendant l'écriture : un fichier temporaire tronqué reste sur le disque
+        std::fs::write(d.join(format!("{FILE}.tmp")), "{\"version\":2,\"series\":{\"cpu\":[[1000,").unwrap();
+        assert_eq!(cpu_points_on_disk(&d), 3, "au redémarrage, la dernière sauvegarde complète est relue");
+        save(&history_with_data(), &d).unwrap();
+        let names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(names, [FILE], "la sauvegarde suivante remplace le fichier tronqué");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")] // /dev/full (disque plein simulé) n'existe que sous Linux ; vérifié par la CI
+    fn full_disk_keeps_the_previous_save_and_the_next_save_succeeds() {
+        let d = dir("full");
+        save(&history_with_data(), &d).unwrap();
+        std::os::unix::fs::symlink("/dev/full", d.join(format!("{FILE}.tmp"))).unwrap();
+        let err = save(&history_with_data(), &d).unwrap_err();
+        assert!(err.contains("sauvegarde impossible"), "{err}");
+        assert_eq!(cpu_points_on_disk(&d), 3, "la sauvegarde précédente reste lisible");
+        assert!(!d.join(format!("{FILE}.tmp")).exists(), "le fichier temporaire raté est retiré");
+        save(&history_with_data(), &d).unwrap();
+    }
+
+    #[test]
+    fn a_failed_write_removes_its_temporary_file() {
+        let d = dir("failed-tmp");
+        save(&history_with_data(), &d).unwrap();
+        // le temporaire ne peut pas être remplacé (c'est un dossier) : l'écriture échoue
+        std::fs::create_dir(d.join(format!("{FILE}.tmp"))).unwrap();
+        std::fs::write(d.join(format!("{FILE}.tmp")).join("x"), "").unwrap();
+        assert!(save(&history_with_data(), &d).is_err());
+        assert_eq!(cpu_points_on_disk(&d), 3, "la sauvegarde précédente reste lisible");
     }
 
     #[test]

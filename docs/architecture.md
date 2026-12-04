@@ -25,7 +25,7 @@ Le collecteur ignore ses clients : fermer un navigateur, arrêter le serveur ou 
 
 - **Buffers TUI** (`history.rs`) : 30 min à 1 s, sans horodatage, vidables par `r`. Non modifiés.
 - **Archive** (`archive.rs`) : 48 h glissantes, périodes de 10 s (moyenne, min, max), horodatées. Une période sans mesure est absente (donnée indisponible), jamais 0. Le ventilateur et le throttling y valent 1 (actif) ou 0 par mesure, donc la moyenne d'une période est la fraction d'activité. Le `reset` de la TUI ne la touche pas.
-- **Sauvegarde** (`snapshot.rs`) : `history.json` (dans le dossier de l'exécutable par défaut), écrit de façon atomique (fichier temporaire + `rename`) toutes les 10 min et à l'arrêt, relu au démarrage. Une écriture qui échoue ou un fichier illisible n'arrête jamais la collecte ni le démarrage.
+- **Sauvegarde** (`snapshot.rs`) : `history.json` (dans le dossier de l'exécutable par défaut), écrit de façon atomique (fichier temporaire forcé sur le disque, puis `rename` ; un temporaire raté est retiré, la sauvegarde précédente reste intacte) toutes les 10 min et à l'arrêt, relu au démarrage. Une écriture qui échoue ou un fichier illisible n'arrête jamais la collecte ni le démarrage.
 
 ## Interface
 
