@@ -23,6 +23,10 @@ const fn spec(key: Key, title: &'static str, unit: &'static str, color: Color) -
     Spec { key, title, unit, color, decimals: 1, fixed: None, min_span: 10.0, bars: false, step_s: 1.0, compact: false }
 }
 
+/// Occupation d'un disque à partir de laquelle il passe en alerte, puis en critique (en %).
+pub const DISK_WARN_PERCENT: f64 = 80.0;
+pub const DISK_BAD_PERCENT: f64 = 90.0;
+
 /// Arrondi au supérieur à `decimals` décimales : règle d'affichage commune du terminal et du Web.
 /// Le léger retrait absorbe l'erreur de virgule flottante (40.1 × 10 = 401.000…06 ne doit pas donner 40.2).
 pub fn round_up(v: f64, decimals: usize) -> f64 {
@@ -228,29 +232,11 @@ mod tests {
         h.lock().unwrap().record_slow(ts, &Readings { cpu: Some(v), ..Default::default() });
     }
 
-    /// Décimales de chaque indicateur dans la page Web (`METRICS` de `web/app.js`).
-    fn web_decimals() -> Vec<(String, usize)> {
-        let js = include_str!("../web/app.js");
-        let block = &js[js.find("const METRICS = [").expect("METRICS absent de web/app.js")..];
-        let block = &block[..block.find("];").expect("METRICS non fermé")];
-        block
-            .lines()
-            .filter_map(|l| {
-                let id = l.split("id: '").nth(1)?.split('\'').next()?.to_string();
-                let d = l.split("decimals: ").nth(1)?.trim_end_matches([' ', '}', ',']).parse().ok()?;
-                Some((id, d))
-            })
-            .collect()
-    }
-
     #[test]
-    fn terminal_and_web_show_the_same_decimals() {
-        let web = web_decimals();
-        assert_eq!(web.len(), SPECS.len(), "chaque indicateur est décrit dans la page Web");
-        for s in SPECS.iter().filter(|s| !s.bars) {
-            let w = web.iter().find(|(id, _)| id == s.key.id()).map(|(_, d)| *d);
-            assert_eq!(w, Some(s.decimals), "décimales de {} : terminal {} / Web {:?}", s.key.id(), s.decimals, w);
-        }
+    fn the_web_page_keeps_no_copy_of_the_indicator_list() {
+        // la page lit la description servie par l'API (`/api/v1/metrics`), seule source avec `SPECS`
+        let js = include_str!("../web/app.js");
+        assert!(!js.contains("decimals: 0") && !js.contains("const METRICS"), "liste d'indicateurs écrite en dur dans web/app.js");
     }
 
     #[test]

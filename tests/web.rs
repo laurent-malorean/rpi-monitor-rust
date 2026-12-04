@@ -26,7 +26,7 @@ fn no_external_resource_is_needed() {
 
 #[test]
 fn the_page_only_calls_routes_the_api_serves() {
-    let known = ["api/v1/health", "api/v1/metrics/current", "api/v1/metrics/history", "api/v1/metrics/stats", "api/v1/metrics/events", "api/v1/login", "api/v1/logout"];
+    let known = ["api/v1/health", "api/v1/metrics", "api/v1/metrics/current", "api/v1/metrics/history", "api/v1/metrics/stats", "api/v1/metrics/events", "api/v1/login", "api/v1/logout"];
     let js = web("app.js");
     let mut found = 0;
     for (i, _) in js.match_indices("api/v1/") {
@@ -135,4 +135,13 @@ fn the_palette_check_sees_literal_colors() {
     let sample = ":root { --x: #123456; }\n@media (prefers-color-scheme: dark) {\n  :root { --x: #654321; }\n}\n.a { color: #fff; }";
     let stripped = strip_palette(sample);
     assert!(stripped.contains("#fff") && !stripped.contains("#123456") && !stripped.contains("#654321"), "{stripped}");
+}
+
+#[test]
+fn every_indicator_has_its_color_in_both_themes() {
+    let css = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/web/styles.css")).unwrap();
+    for key in rpimon::collector::Key::ALL {
+        let var = format!("--c-{}:", key.id());
+        assert_eq!(css.matches(&var).count(), 2, "couleur {var} (thème clair + sombre)");
+    }
 }

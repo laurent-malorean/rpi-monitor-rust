@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn data_requires_a_session() {
         let s = shared(Some("pw"));
-        for url in ["/api/v1/metrics/current", "/api/v1/metrics/history", "/api/v1/metrics/stats", "/api/v1/metrics/events"] {
+        for url in ["/api/v1/metrics", "/api/v1/metrics/current", "/api/v1/metrics/history", "/api/v1/metrics/stats", "/api/v1/metrics/events"] {
             assert_eq!(route(&s, &req("GET", url, None, b""), 1.0).status, 401, "{url}");
         }
         assert_eq!(route(&s, &req("GET", "/api/v1/metrics/current", Some("rpi_session=forged"), b""), 1.0).status, 401);

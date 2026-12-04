@@ -100,6 +100,7 @@ JSON, lecture seule, protégée par la session (sauf `health`) :
 | Route | Contenu |
 |---|---|
 | `GET /api/v1/health` | état du service |
+| `GET /api/v1/metrics` | description des indicateurs (ordre, libellé, unité, décimales, type, échelle) et seuils d’alerte des disques |
 | `GET /api/v1/metrics/current` | dernières valeurs, unités, `null` si indisponible ; `disks` (points de montage) et `top_ram` (applications) |
 | `GET /api/v1/metrics/history?period=&key=` | courbes horodatées |
 | `GET /api/v1/metrics/stats?period=&key=` | min / max / moyenne |

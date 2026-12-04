@@ -11,17 +11,8 @@ const PERIODS = [
 const DEFAULT_PERIOD = 3600;
 const LOST_AFTER_MS = 5000;
 
-// kind : courbe (« line ») ou barres d'activité 0..1 (« bar ») ; range : plage fixe, sinon automatique.
-const METRICS = [
-  { id: 'cpu', kind: 'line', range: [0, 100], decimals: 0 },
-  { id: 'ram', kind: 'line', range: [0, 100], decimals: 0 },
-  { id: 'swap', kind: 'line', range: [0, 100], decimals: 0 },
-  { id: 'freq', kind: 'line', range: null, decimals: 0 },
-  { id: 'power', kind: 'line', range: null, decimals: 0 },
-  { id: 'temp', kind: 'line', range: null, decimals: 1 },
-  { id: 'fan', kind: 'bar', range: [0, 1], decimals: 0 },
-  { id: 'throttle', kind: 'bar', range: [0, 1], decimals: 0 },
-];
+// Les indicateurs (ordre, libellé, unité, décimales, type « line » ou « bar », plage fixe) et les seuils
+// d'alerte des disques viennent du service (api/v1/metrics) : la page n'en garde aucune copie.
 
 // ---------- logique pure (testée avec node) ----------
 
@@ -45,9 +36,9 @@ function fmtMemory(mb) {
   return mb >= 1024 * 1024 ? fmt(mb / 1024 / 1024, 1) + ' To' : fmt(mb / 1024, 1) + ' Go';
 }
 
-/** Couleur de la barre d'un disque : alerte dès 80 % d'occupation, critique dès 90 %. */
-function diskLevel(percent) {
-  return percent >= 90 ? 'bad' : percent >= 80 ? 'warn' : '';
+/** Niveau d'alerte d'un disque selon les seuils reçus du service ({ warn, bad }, en %). */
+function diskLevel(percent, levels) {
+  return percent >= levels.bad ? 'bad' : percent >= levels.warn ? 'warn' : '';
 }
 
 function fmt(v, decimals) {
@@ -135,7 +126,8 @@ const state = {
   needLogin: false,
   inflight: { current: false, slow: false },
   lastSlow: 0,
-  meta: {},
+  metrics: null, // description des indicateurs reçue du service
+  diskLevels: null,
 };
 
 function h(tag, props, ...children) {
@@ -176,9 +168,9 @@ function list(kind) {
 }
 
 /** Barre de progression accessible, bornée à 0..100, colorée selon le niveau d'alerte. */
-function meter(percent, label) {
+function meter(percent, label, levels) {
   const pct = Math.min(100, Math.max(0, percent));
-  const level = diskLevel(percent);
+  const level = diskLevel(percent, levels);
   return h('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(pct), 'aria-label': label },
     h('div', { class: level ? 'fill ' + level : 'fill', style: 'width:' + pct.toFixed(1) + '%' }));
 }
@@ -251,7 +243,7 @@ function drawChart(box, m, points, step, period, now, cores) {
         tip.append(h('div', null, h('span', { class: 'swatch', style: 'background:' + coreColor(i) }), coreLabel(i) + ' : ' + (p ? fmtValue(p[1], m) + ' %' : '--')));
       });
     } else {
-      const val = m.kind === 'bar' ? Math.round(best[1] * 100) + ' % du temps' : fmt(best[1], m.decimals) + ' ' + (state.meta[m.id] ? state.meta[m.id].unit : '');
+      const val = m.kind === 'bar' ? Math.round(best[1] * 100) + ' % du temps' : fmt(best[1], m.decimals) + ' ' + m.unit;
       tip.textContent = timeLabel(best[0], period) + ' · ' + val;
     }
     tip.hidden = false;
@@ -281,7 +273,7 @@ let disks;
 function ensureCards() {
   const main = document.getElementById('app');
   if (main.childElementCount) return;
-  for (const m of METRICS) {
+  for (const m of state.metrics) {
     const c = {
       title: h('span'),
       info: h('span'),
@@ -313,7 +305,7 @@ function renderDisks(items) {
   for (const d of items) {
     disks.append(h('li', null,
       h('div', { class: 'row' }, h('span', { class: 'name' }, d.mount), h('span', { class: 'size' }, fmtMemory(d.used_mb) + ' / ' + fmtMemory(d.total_mb) + ' · ' + fmt(d.percent, 0) + ' %')),
-      meter(d.percent, d.mount)));
+      meter(d.percent, d.mount, state.diskLevels)));
   }
 }
 
@@ -331,16 +323,16 @@ function setValue(c, text, unit, available) {
 }
 
 function render() {
+  if (!state.metrics) return;
   ensureCards();
   const cur = state.current;
   const now = cur ? cur.ts : Date.now() / 1000;
   document.getElementById('demo').hidden = !(cur && cur.demo);
   renderTopRam(cur && cur.top_ram);
   renderDisks(cur && cur.disks);
-  for (const m of METRICS) {
+  for (const m of state.metrics) {
     const c = cards[m.id];
     const info = cur && cur.metrics[m.id];
-    if (info) state.meta[m.id] = info;
     c.title.textContent = info ? info.label : m.id;
     if (info) {
       if (m.id === 'fan') {
@@ -431,6 +423,10 @@ async function guarded(kind, fn) {
 }
 
 const refreshCurrent = () => guarded('current', async () => {
+  if (!state.metrics) {
+    const d = await api('api/v1/metrics');
+    Object.assign(state, { metrics: d.metrics, diskLevels: d.disk_levels });
+  }
   state.current = await api('api/v1/metrics/current');
   render();
 });
@@ -511,7 +507,7 @@ function start() {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { emptyState, card, list, meter, diskLevel, fmtMemory, coreColor, coreLabel, nearestPoint, fmtValue, fmt, segments, extent, isConnectionLost, formatDuration, pathFor, eventLines, PERIODS, DEFAULT_PERIOD, METRICS };
+  module.exports = { emptyState, card, list, meter, diskLevel, fmtMemory, coreColor, coreLabel, nearestPoint, fmtValue, fmt, segments, extent, isConnectionLost, formatDuration, pathFor, eventLines, PERIODS, DEFAULT_PERIOD };
 } else {
   start();
 }

@@ -16,19 +16,21 @@ global.document = {
   createTextNode: (text) => ({ nodeType: 3, text }),
 };
 
+const LEVELS = { warn: 80, bad: 90 }; // seuils d'alerte des disques, tels que l'API les décrit
+
 const tests = {
   'composant meter : barre accessible, bornée à 0..100, niveau d alerte'() {
-    const m = t.meter(85, '/');
+    const m = t.meter(85, '/', LEVELS);
     assert.equal(m.className, 'meter');
     assert.equal(m.getAttribute('role'), 'progressbar');
     assert.equal(m.getAttribute('aria-valuenow'), '85');
     assert.equal(m.getAttribute('aria-label'), '/');
     assert.equal(m.children[0].className, 'fill warn');
     assert.equal(m.children[0].getAttribute('style'), 'width:85.0%');
-    assert.equal(t.meter(95, 'x').children[0].className, 'fill bad');
-    assert.equal(t.meter(10, 'x').children[0].className, 'fill');
-    assert.equal(t.meter(150, 'x').getAttribute('aria-valuenow'), '100');
-    assert.equal(t.meter(-5, 'x').children[0].getAttribute('style'), 'width:0.0%');
+    assert.equal(t.meter(95, 'x', LEVELS).children[0].className, 'fill bad');
+    assert.equal(t.meter(10, 'x', LEVELS).children[0].className, 'fill');
+    assert.equal(t.meter(150, 'x', LEVELS).getAttribute('aria-valuenow'), '100');
+    assert.equal(t.meter(-5, 'x', LEVELS).children[0].getAttribute('style'), 'width:0.0%');
   },
   'composant emptyState : un seul affichage « pas de donnée », avec son texte'() {
     const e = t.emptyState('indisponible', 'li');
@@ -51,12 +53,6 @@ const tests = {
     assert.equal(t.list('disks').className, 'list disks');
     assert.equal(t.list('disks').tagName, 'UL');
   },
-  'styles : chaque indicateur a sa couleur, en thème clair et en thème sombre'() {
-    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, 'styles.css'), 'utf8');
-    for (const m of t.METRICS) {
-      assert.equal(css.split(`--c-${m.id}:`).length - 1, 2, `couleur --c-${m.id} (clair + sombre)`);
-    }
-  },
   'fmt : null et NaN donnent -- (jamais 0)'() {
     assert.equal(t.fmt(null, 1), '--');
     assert.equal(t.fmt(undefined, 1), '--');
@@ -67,7 +63,7 @@ const tests = {
     assert.equal(t.fmt(-0.04, 1), '0.0');
   },
   'fmtValue : arrondi au supérieur, entier sauf la température (1 décimale)'() {
-    const by = (id) => t.METRICS.find((m) => m.id === id);
+    const by = (id) => ({ decimals: id === 'temp' ? 1 : 0 }); // décimales telles que l'API les décrit
     assert.equal(t.fmtValue(0.3, by('cpu')), '1');
     assert.equal(t.fmtValue(14.7, by('cpu')), '15');
     assert.equal(t.fmtValue(12, by('cpu')), '12', 'une valeur entière ne monte pas');
@@ -97,8 +93,8 @@ const tests = {
     assert.equal(t.fmtMemory(1030), '1.1 Go', 'arrondi au supérieur');
     assert.equal(t.fmtMemory(null), '--');
   },
-  'diskLevel : normal, alerte dès 80 %, critique dès 90 %'() {
-    assert.deepEqual([50, 80, 89.9, 90, 100].map(t.diskLevel), ['', 'warn', 'warn', 'bad', 'bad']);
+  'diskLevel : normal, alerte puis critique selon les seuils reçus'() {
+    assert.deepEqual([50, 80, 89.9, 90, 100].map((p) => t.diskLevel(p, LEVELS)), ['', 'warn', 'warn', 'bad', 'bad']);
   },
   'fmtMemory : To à partir de 1024 Go'() {
     assert.equal(t.fmtMemory(1536 * 1024), '1.5 To');
@@ -141,9 +137,8 @@ const tests = {
     assert.deepEqual(t.PERIODS.map((p) => p.s), [900, 3600, 21600, 86400, 172800]);
     assert.equal(t.DEFAULT_PERIOD, 3600);
   },
-  'metrics : les huit indicateurs dans l ordre de l API'() {
-    assert.deepEqual(t.METRICS.map((m) => m.id), ['cpu', 'ram', 'swap', 'freq', 'power', 'temp', 'fan', 'throttle']);
-    assert.deepEqual(t.METRICS.filter((m) => m.decimals > 0).map((m) => m.id), ['temp'], 'seule la température garde une décimale');
+  'diskLevel : suit les seuils reçus, sans valeur écrite dans la page'() {
+    assert.equal(t.diskLevel(75, { warn: 70, bad: 95 }), 'warn');
   },
   'eventLines : plus récents d abord, limités'() {
     const ev = Array.from({ length: 8 }, (_, i) => ({ start: i * 100, end: i * 100 + 60, peak: 1 }));

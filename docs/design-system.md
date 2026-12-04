@@ -16,7 +16,7 @@ Règles communes de l'interface Web (`web/`) et, à terme, de l'interface termin
 ## Niveaux d'alerte
 
 - Normal, alerte, critique : `--ok`, `--warn`, `--bad`.
-- Disques : alerte dès 80 % d'occupation, critique dès 90 % (`diskLevel`).
+- Disques : alerte dès 80 % d'occupation, critique dès 90 % (`DISK_WARN_PERCENT`, `DISK_BAD_PERCENT` dans `src/app.rs`, transmis à la page ; `diskLevel` côté Web).
 
 ## Indicateurs
 
@@ -24,7 +24,7 @@ Règles communes de l'interface Web (`web/`) et, à terme, de l'interface termin
 - Décimales : aucune pour CPU, RAM, Swap, Fréquence et Consommation ; une pour la Température.
 - Arrondi : toujours au supérieur, dans le terminal comme sur la page Web (valeurs, statistiques, tailles, pourcentages) : `round_up` (`src/app.rs`) et `ceilTo` (`web/app.js`).
 - Ventilateur : vitesse en tr/min. Dans l'API, la valeur du ventilateur et du throttling est une part du temps, donc sans unité.
-- La page Web garde encore sa propre liste (`METRICS` de `web/app.js`) : un test vérifie qu'elle a les mêmes décimales que le terminal.
+- La page Web reçoit cette description et les seuils des disques par l'API (`GET /api/v1/metrics`) : elle n'en garde aucune copie, un test le vérifie.
 
 ## Composants (`web/app.js`, styles en fin de `web/styles.css`)
 
@@ -42,5 +42,4 @@ Chaque composant est testé dans `web/app.test.js`, avec un DOM minimal simulé.
 
 ## À venir
 
-- La page Web reçoit cette description au lieu de sa propre liste (choix à faire : données insérées dans la page ou route d'API dédiée).
 - Le terminal lit la même palette (aujourd'hui ses couleurs sont déclarées à part).

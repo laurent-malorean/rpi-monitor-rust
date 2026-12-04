@@ -1,6 +1,6 @@
 //! Dessin ratatui : en-tête, huit lignes empilées (valeurs à gauche, courbe à droite), pied de page.
 
-use crate::app::{fmt_memory, round_up, App, LaneView, Spec, SPECS};
+use crate::app::{fmt_memory, round_up, DISK_BAD_PERCENT, DISK_WARN_PERCENT, App, LaneView, Spec, SPECS};
 use crate::collector::Key;
 use crate::render::{auto_scale, big_digits, merge_braille, render_line, render_rows, resample};
 use ratatui::layout::{Alignment, Constraint, Layout, Margin, Rect};
@@ -164,7 +164,7 @@ fn draw_disks(frame: &mut Frame, app: &App, area: Rect) {
     let bar_w = (area.width as usize).saturating_sub(2 + NAME_W + 1 + text_w + 1).max(4);
     for (d, text) in app.disks().iter().zip(&texts) {
         let fill = ((d.percent() / 100.0 * bar_w as f64).round() as usize).min(bar_w);
-        let color = if d.percent() >= 90.0 { Color::Red } else if d.percent() >= 80.0 { Color::Yellow } else { Color::Green };
+        let color = if d.percent() >= DISK_BAD_PERCENT { Color::Red } else if d.percent() >= DISK_WARN_PERCENT { Color::Yellow } else { Color::Green };
         let name: String = d.mount.chars().take(NAME_W).collect();
         lines.push(Line::from(vec![
             Span::raw(format!("{name:<NAME_W$} ")),

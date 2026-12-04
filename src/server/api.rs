@@ -41,6 +41,29 @@ fn meta(key: Key) -> (&'static str, &'static str, &'static str) {
     (key.id(), s.title, if s.bars { "" } else { s.unit })
 }
 
+/// Description des indicateurs, dans l'ordre d'affichage, et seuils d'alerte des disques :
+/// la page Web la lit au lieu d'en garder sa propre copie.
+fn description() -> Value {
+    let metrics: Vec<Value> = crate::app::SPECS
+        .iter()
+        .map(|s| {
+            let (id, label, unit) = meta(s.key);
+            json!({
+                "id": id,
+                "label": label,
+                "unit": unit,
+                "decimals": s.decimals,
+                "kind": if s.bars { "bar" } else { "line" },
+                "range": s.fixed.map(|(lo, hi)| [lo, hi]),
+            })
+        })
+        .collect();
+    json!({
+        "metrics": metrics,
+        "disk_levels": { "warn": crate::app::DISK_WARN_PERCENT, "bad": crate::app::DISK_BAD_PERCENT },
+    })
+}
+
 fn lock(h: &Mutex<History>) -> std::sync::MutexGuard<'_, History> {
     h.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -200,6 +223,7 @@ pub fn handle(method: &str, url: &str, history_lock: &Mutex<History>, info: &Inf
         "/api/v1/health" => {
             json_response(200, json!({ "status": "ok", "version": VERSION, "uptime_s": now - info.started_at, "demo": info.demo }))
         }
+        "/api/v1/metrics" => json_response(200, description()),
         "/api/v1/metrics/current" => json_response(200, current(&lock(history_lock), info, now)),
         "/api/v1/metrics/history" => match parsed().and_then(|(ks, p)| Ok((ks, p, max_points(&q)?))) {
             Ok((ks, p, m)) => json_response(200, history(&lock(history_lock), &ks, p, m, now)),
@@ -268,6 +292,25 @@ mod tests {
             let unit = if s.bars { "" } else { s.unit };
             assert_eq!((m["label"].as_str(), m["unit"].as_str()), (Some(s.title), Some(unit)), "{}", s.key.id());
         }
+    }
+
+    #[test]
+    fn metrics_route_describes_every_indicator_in_display_order() {
+        let (s, v) = get(&Mutex::new(History::new()), "/api/v1/metrics", 1.0);
+        assert_eq!(s, 200);
+        let list = v["metrics"].as_array().unwrap();
+        let ids: Vec<&str> = list.iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["cpu", "ram", "swap", "freq", "power", "temp", "fan", "throttle"]);
+        for (m, s) in list.iter().zip(crate::app::SPECS) {
+            assert_eq!(m["label"].as_str(), Some(s.title));
+            assert_eq!(m["decimals"].as_u64(), Some(s.decimals as u64), "{}", s.key.id());
+            assert_eq!(m["kind"].as_str(), Some(if s.bars { "bar" } else { "line" }));
+        }
+        assert_eq!(list[0]["unit"], json!("%"));
+        assert_eq!(list[0]["range"], json!([0.0, 100.0]));
+        assert!(list[3]["range"].is_null(), "fréquence : échelle automatique");
+        assert_eq!((list[6]["unit"].as_str(), list[6]["range"].clone()), (Some(""), json!([0.0, 1.0])), "ventilateur : part du temps");
+        assert_eq!(v["disk_levels"], json!({ "warn": 80.0, "bad": 90.0 }));
     }
 
     #[test]
