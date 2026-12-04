@@ -3,6 +3,7 @@
 use crate::archive::{round2, Point};
 use crate::collector::{History, Key, ARCHIVE_S};
 use serde_json::{json, Map, Value};
+use super::http::{HttpCounters, MAX_CONNECTIONS};
 use std::sync::Mutex;
 
 /// Version et commit du binaire en cours (affichés dans l'interface pour savoir ce qui tourne).
@@ -223,8 +224,9 @@ fn events(h: &History, period_s: f64, now: f64) -> Value {
 pub const STALE_AFTER_S: f64 = 60.0;
 
 /// Santé réelle du service : opérationnel, dégradé (capteur figé ou dernière sauvegarde en échec) ou inconnu
-/// (aucune mesure encore). `detailed` ajoute l'état de chaque capteur et des sauvegardes (session ouverte).
-pub fn health(h: &History, info: &Info, now: f64, detailed: bool) -> Value {
+/// (aucune mesure encore). Les compteurs du serveur (`http`, session ouverte) ajoutent le détail : état de
+/// chaque capteur, des sauvegardes, du serveur et consommation du moniteur lui-même.
+pub fn health(h: &History, info: &Info, now: f64, http: Option<HttpCounters>) -> Value {
     let frozen = |t: Option<f64>| t.is_some_and(|t| now - t > STALE_AFTER_S);
     let seen = Key::ALL.map(|k| h.last_seen(k));
     let state = if seen.iter().all(Option::is_none) {
@@ -235,7 +237,7 @@ pub fn health(h: &History, info: &Info, now: f64, detailed: bool) -> Value {
         "operationnel"
     };
     let mut v = json!({ "status": "ok", "state": state, "version": VERSION, "uptime_s": now - info.started_at, "demo": info.demo });
-    if detailed {
+    if let Some(c) = http {
         let sensors: Map<String, Value> = Key::ALL
             .into_iter()
             .zip(seen)
@@ -244,6 +246,16 @@ pub fn health(h: &History, info: &Info, now: f64, detailed: bool) -> Value {
         v["sensors"] = Value::Object(sensors);
         v["save"] = h.save_status().map_or(Value::Null, |s| {
             json!({ "last_ok_ts": s.last_ok, "last_error_ts": s.last_error.as_ref().map(|e| e.0), "last_error": s.last_error.as_ref().map(|e| &e.1) })
+        });
+        v["http"] = json!({
+            "max_connections": MAX_CONNECTIONS, "active": c.active, "max_active": c.max_active, "accepted": c.accepted,
+            "refused": c.refused, "incomplete": c.incomplete, "invalid": c.invalid, "write_errors": c.write_errors,
+            "client_errors": c.client_errors, "server_errors": c.server_errors,
+        });
+        let p = h.process();
+        v["process"] = json!({
+            "cpu_percent": p.cpu_percent.map(round2), "rss_bytes": p.rss_bytes, "peak_rss_bytes": p.peak_rss_bytes,
+            "threads": p.threads, "open_files": p.open_files,
         });
     }
     v
@@ -257,7 +269,7 @@ pub fn handle(method: &str, url: &str, history_lock: &Mutex<History>, info: &Inf
     let (path, q) = split_url(url);
     let parsed = || -> Result<(Vec<Key>, f64), String> { Ok((keys(&q)?, period(&q)?)) };
     match path {
-        "/api/v1/health" => json_response(200, health(&lock(history_lock), info, now, false)),
+        "/api/v1/health" => json_response(200, health(&lock(history_lock), info, now, None)),
         "/api/v1/metrics" => json_response(200, description()),
         "/api/v1/metrics/current" => json_response(200, current(&lock(history_lock), info, now)),
         "/api/v1/metrics/history" => match parsed().and_then(|(ks, p)| Ok((ks, p, max_points(&q)?))) {
@@ -461,7 +473,7 @@ mod tests {
     }
 
     fn health_of(h: &History, now: f64) -> Value {
-        health(h, &info(), now, true)
+        health(h, &info(), now, Some(HttpCounters::default()))
     }
 
     #[test]
@@ -496,7 +508,7 @@ mod tests {
     fn public_health_gives_the_state_without_details() {
         let mut h = History::new();
         h.record_slow(1000.0, &Readings { cpu: Some(5.0), ..Default::default() });
-        let v = health(&h, &info(), 2000.0, false);
+        let v = health(&h, &info(), 2000.0, None);
         assert_eq!((v["status"].clone(), v["state"].clone()), (json!("ok"), json!("degrade")));
         assert!(v.get("sensors").is_none() && v.get("save").is_none());
         assert!(health_of(&h, 2000.0)["save"].is_null(), "sans sauvegarde configurée");
@@ -530,6 +542,13 @@ mod tests {
         h.record_uptime(Some(CONTRACT_NOW - 266_000.0), Some([0.52, 0.48, 0.4]));
         h.record_save(CONTRACT_NOW - 30.0, Err("écriture impossible : disque plein".into()));
         h.record_save(CONTRACT_NOW - 20.0, Ok(()));
+        h.record_process(crate::process::ProcessUsage {
+            cpu_percent: Some(0.37),
+            rss_bytes: Some(9_437_184),
+            peak_rss_bytes: Some(11_534_336),
+            threads: Some(5),
+            open_files: Some(12),
+        });
         h.record_top(vec![
             crate::sensors::ProcessRam { name: "chromium".into(), mb: 512.46, percent: 6.25 },
             crate::sensors::ProcessRam { name: "rpi-monitor".into(), mb: 8.5, percent: 0.1 },
@@ -538,6 +557,9 @@ mod tests {
     }
 
     const CONTRACT_NOW: f64 = 1_700_000_000.0;
+    const CONTRACT_HTTP: HttpCounters = HttpCounters {
+        active: 1, max_active: 6, accepted: 1520, refused: 0, incomplete: 3, invalid: 1, write_errors: 0, client_errors: 4, server_errors: 0,
+    };
     const CONTRACT_ROUTES: [(&str, &str); 6] = [
         ("health", "/api/v1/health"),
         ("metrics", "/api/v1/metrics"),
@@ -559,7 +581,7 @@ mod tests {
             assert_eq!(r.status, 200, "{url}");
             let mut live: Value = serde_json::from_slice(&r.body).unwrap();
             if name == "health" {
-                live = health(&lock(&h), &started, CONTRACT_NOW, true); // la page est connectée : elle reçoit le détail
+                live = health(&lock(&h), &started, CONTRACT_NOW, Some(CONTRACT_HTTP)); // la page est connectée : elle reçoit le détail
             }
             if name == "health" {
                 live["version"] = json!("0.0.0 exemple"); // change à chaque version : seul son type compte

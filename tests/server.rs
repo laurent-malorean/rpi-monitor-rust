@@ -230,3 +230,34 @@ fn malformed_requests_get_400_and_oversized_heads_431() {
     assert!(raw(srv.addr(), &big).starts_with("HTTP/1.1 431"));
     srv.stop();
 }
+
+#[test]
+fn detailed_health_counts_what_the_server_went_through() {
+    let m = Monitor::start(Box::new(DemoSensors::new(1)));
+    let srv = start(&m, None);
+    assert_eq!(http(srv.addr(), "GET", "/nope", &[], "").0, 404);
+    assert!(raw(srv.addr(), b"n'importe quoi\r\n\r\n").starts_with("HTTP/1.1 400"));
+    drop(TcpStream::connect(srv.addr()).unwrap()); // connexion fermée sans rien envoyer
+    let held: Vec<TcpStream> = (0..server::MAX_CONNECTIONS).map(|_| TcpStream::connect(srv.addr()).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(raw(srv.addr(), b"GET / HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 503"));
+    drop(held);
+    std::thread::sleep(Duration::from_millis(300));
+    let (status, _, body) = http(srv.addr(), "GET", "/api/v1/health", &[], "");
+    srv.stop();
+    assert_eq!(status, 200);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let h = &v["http"];
+    let n = |k: &str| h[k].as_u64().unwrap_or_else(|| panic!("{k} : {h}"));
+    assert_eq!(n("max_connections"), server::MAX_CONNECTIONS as u64);
+    assert_eq!(n("max_active"), server::MAX_CONNECTIONS as u64, "le pic de connexions simultanées est gardé");
+    assert_eq!(n("active"), 1, "la requête de santé elle-même");
+    assert_eq!(n("refused"), 1);
+    assert_eq!(n("invalid"), 1);
+    assert_eq!(n("client_errors"), 2, "404 et 400");
+    assert_eq!(n("server_errors"), 1, "le 503 de saturation");
+    assert!(n("incomplete") > server::MAX_CONNECTIONS as u64, "fermées sans requête : {h}");
+    assert!(n("accepted") >= 3 + server::MAX_CONNECTIONS as u64);
+    assert_eq!(n("write_errors"), 0);
+    assert!(v["process"].is_object(), "consommation du moniteur : {v}");
+}

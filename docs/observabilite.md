@@ -2,6 +2,38 @@
 
 Ce document décrit comment le service rend compte de son propre fonctionnement. Il reste proportionné : pas de serveur de journaux, pas de dépendance ajoutée, et des structures en mémoire de taille bornée.
 
+## État de santé détaillé
+
+La route `GET /api/v1/health` donne l'état global à tout le monde. Avec une session, elle ajoute deux blocs qui décrivent le service lui-même, et non le Pi.
+
+### `http` : compteurs du serveur Web, depuis le lancement
+
+- `max_connections` : la limite de connexions simultanées (au-delà, réponse 503 immédiate).
+- `active` : connexions en cours, y compris celle qui lit ces compteurs.
+- `max_active` : le plus grand nombre de connexions simultanées atteint. S'il égale `max_connections`, le serveur a été saturé au moins une fois.
+- `accepted` : connexions prises en charge.
+- `refused` : connexions refusées pour saturation.
+- `incomplete` : connexions fermées sans requête complète (client parti, ou délai de 5 s dépassé).
+- `invalid` : requêtes illisibles (400, 411, 431).
+- `client_errors` et `server_errors` : réponses 4xx et 5xx, y compris les 503 de saturation.
+- `write_errors` : réponses qui n'ont pas pu être envoyées.
+
+Ce sont des compteurs atomiques, sans verrou et sans mémoire qui grandit. Ils ne contiennent ni adresse de client ni contenu de requête.
+
+### `process` : consommation du moniteur lui-même
+
+Elle est relevée toutes les 10 s dans `/proc/self`, sans commande externe. Hors Linux (Mac), toutes les valeurs sont `null`.
+
+- `cpu_percent` : part de la capacité totale de la machine, tous cœurs réunis (0 à 100), même échelle que l'indicateur CPU. Elle est calculée sur les 10 dernières secondes, et vaut `null` au premier relevé.
+- `rss_bytes` : mémoire résidente.
+- `peak_rss_bytes` : la plus haute mémoire résidente atteinte depuis le lancement.
+- `threads` : nombre de threads.
+- `open_files` : descripteurs ouverts, y compris celui qui sert à les compter.
+
+Seul le dernier relevé est gardé, sans historique.
+
+Le coût de ce relevé sur le Pi n'a pas encore été mesuré : il faudra le faire pendant l'essai de 48 h.
+
 ## Journal technique
 
 ### Où le lire

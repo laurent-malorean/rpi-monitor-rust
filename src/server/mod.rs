@@ -5,7 +5,7 @@ pub mod auth;
 pub mod config;
 pub mod http;
 
-pub use http::MAX_CONNECTIONS;
+pub use http::{HttpCounters, HttpStats, MAX_CONNECTIONS};
 
 use crate::collector::History;
 use api::{Info, Response};
@@ -35,6 +35,7 @@ pub struct Shared {
     pub history: Arc<Mutex<History>>,
     pub info: Info,
     pub auth: Auth,
+    pub http: Arc<HttpStats>,
 }
 
 fn plain(status: u16, content_type: &'static str, body: &str) -> Response {
@@ -87,7 +88,7 @@ pub fn route(shared: &Shared, req: &Request, now: f64) -> Response {
                 // l'état global est public (supervision externe) ; le détail demande une session
                 let detailed = shared.auth.is_valid(req.cookie.and_then(auth::token_from_cookie).unwrap_or(""), now);
                 let h = shared.history.lock().unwrap_or_else(|e| e.into_inner());
-                return json_msg(200, api::health(&h, &shared.info, now, detailed));
+                return json_msg(200, api::health(&h, &shared.info, now, detailed.then(|| shared.http.counters())));
             }
             _ => {}
         }
@@ -171,9 +172,11 @@ pub fn start(config: &Config, history: Arc<Mutex<History>>, password: Option<Str
         history,
         info: Info { demo: config.demo, started_at: now_s() },
         auth: Auth::new(password),
+        http: Arc::new(HttpStats::default()),
     });
+    let stats = shared.http.clone();
     let handler = Arc::new(move |r: &RawRequest| serve_one(&shared, r));
-    let http = HttpServer::start(listener, handler, MAX_BODY).map_err(|e| format!("serveur HTTP : {e}"))?;
+    let http = HttpServer::start(listener, handler, MAX_BODY, stats).map_err(|e| format!("serveur HTTP : {e}"))?;
     Ok(Running { http })
 }
 
@@ -186,6 +189,7 @@ mod tests {
             history: Arc::new(Mutex::new(History::new())),
             info: Info { demo: true, started_at: 0.0 },
             auth: Auth::new(password.map(String::from)),
+            http: Arc::new(HttpStats::default()),
         }
     }
 

@@ -4,6 +4,7 @@
 use crate::archive::{Point, Series};
 use crate::history::{BucketSeries, RingBuffer, Stats};
 use crate::journal::{self, Event, Incident, Level};
+use crate::process::{ProcessUsage, ProcessWatch};
 use crate::sensors::{parse_throttled, DiskUsage, FanReading, ProcessRam, Sensors, Throttle};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -18,6 +19,7 @@ const SLOW_EVERY: u32 = 2; // autres métriques : 1 s
 const TOP_EVERY: u32 = 10; // applications gourmandes en RAM, démarrage et charge moyenne : 5 s
 const TOP_N: usize = 5;
 const DISK_EVERY: u32 = 60; // points de montage : 30 s
+const PROCESS_EVERY: u32 = 20; // consommation du moniteur lui-même : 10 s
 pub const ARCHIVE_S: f64 = 48.0 * 3600.0; // historique long
 const ARCHIVE_STEP_S: f64 = 10.0;
 pub const MAX_CORES: usize = 64;
@@ -95,6 +97,7 @@ pub struct History {
     boot_ts: Option<f64>,
     load: Option<[f64; 3]>,
     started_ts: Option<f64>,
+    process: ProcessUsage,
 }
 
 /// Disponibilité : démarrage de la machine, lancement du service, charge moyenne (1, 5, 15 min)
@@ -152,6 +155,7 @@ impl History {
             boot_ts: None,
             load: None,
             started_ts: None,
+            process: ProcessUsage::default(),
         }
     }
 
@@ -191,6 +195,15 @@ impl History {
             .filter_map(|s| s.points(None).first().map(|p| p.ts))
             .min_by(f64::total_cmp);
         Uptime { boot_ts: self.boot_ts, started_ts: self.started_ts, load: self.load, history_since_ts }
+    }
+
+    pub fn record_process(&mut self, usage: ProcessUsage) {
+        self.process = usage;
+    }
+
+    /// Dernier relevé de la consommation du moniteur lui-même.
+    pub fn process(&self) -> ProcessUsage {
+        self.process
     }
 
     pub fn save_status(&self) -> Option<&SaveStatus> {
@@ -404,6 +417,7 @@ fn run(mut sensors: Box<dyn Sensors>, history: Arc<Mutex<History>>, stop: Receiv
     let start = Instant::now();
     let mut tick: u32 = 0;
     let mut watch = SensorWatch::new();
+    let mut process = ProcessWatch::new("/proc");
     loop {
         let ts = now_s();
         let fan = safe(|| sensors.fan());
@@ -428,6 +442,10 @@ fn run(mut sensors: Box<dyn Sensors>, history: Arc<Mutex<History>>, stop: Receiv
             lock(&history).record_top(top);
             let (boot, load) = (safe(|| sensors.boot_time()), safe(|| sensors.load_avg()));
             lock(&history).record_uptime(boot, load);
+        }
+        if tick.is_multiple_of(PROCESS_EVERY) {
+            let usage = process.sample();
+            lock(&history).record_process(usage);
         }
         if tick.is_multiple_of(DISK_EVERY) {
             let disks = catch_unwind(AssertUnwindSafe(|| sensors.disks())).unwrap_or_default();
@@ -841,5 +859,15 @@ mod tests {
         let evs: Vec<Event> = (1..=3).flat_map(|s| w.fast(None, t + Duration::from_secs(s))).collect();
         assert_eq!(evs.len(), 1);
         assert_eq!(evs[0].field("capteur"), Some(&crate::journal::Value::Id("fan")));
+    }
+
+    #[test]
+    fn the_monitor_own_usage_is_kept_apart_from_the_machine_indicators() {
+        let mut h = History::new();
+        assert_eq!(h.process(), ProcessUsage::default(), "indisponible tant que rien n'est relevé");
+        let u = ProcessUsage { cpu_percent: Some(0.4), rss_bytes: Some(13_000_000), ..Default::default() };
+        h.record_process(u);
+        assert_eq!(h.process(), u);
+        assert_eq!(h.last_seen(Key::Cpu), None, "n'est pas une mesure de la machine");
     }
 }

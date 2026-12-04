@@ -4,7 +4,7 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use crate::journal::{self, Incident, Level};
@@ -153,6 +153,67 @@ pub fn error_reply(status: u16) -> Reply {
     Reply { status, headers: vec![("Content-Type", "application/json".into()), ("Cache-Control", "no-store".into())], body }
 }
 
+/// Compteurs du serveur depuis son lancement, partagés sans verrou entre les threads de connexion.
+#[derive(Debug, Default)]
+pub struct HttpStats {
+    active: AtomicUsize,
+    max_active: AtomicU64,
+    accepted: AtomicU64,
+    refused: AtomicU64,
+    incomplete: AtomicU64,
+    invalid: AtomicU64,
+    write_errors: AtomicU64,
+    client_errors: AtomicU64,
+    server_errors: AtomicU64,
+}
+
+/// Relevé des compteurs du serveur (voir `docs/observabilite.md`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HttpCounters {
+    pub active: u64,
+    pub max_active: u64,
+    pub accepted: u64,
+    pub refused: u64,
+    pub incomplete: u64,
+    pub invalid: u64,
+    pub write_errors: u64,
+    pub client_errors: u64,
+    pub server_errors: u64,
+}
+
+fn bump(c: &AtomicU64) {
+    c.fetch_add(1, Ordering::Relaxed);
+}
+
+impl HttpStats {
+    pub fn counters(&self) -> HttpCounters {
+        let g = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        HttpCounters {
+            active: self.active.load(Ordering::SeqCst) as u64,
+            max_active: g(&self.max_active),
+            accepted: g(&self.accepted),
+            refused: g(&self.refused),
+            incomplete: g(&self.incomplete),
+            invalid: g(&self.invalid),
+            write_errors: g(&self.write_errors),
+            client_errors: g(&self.client_errors),
+            server_errors: g(&self.server_errors),
+        }
+    }
+
+    /// Compte une réponse écrite (ou dont l'écriture a échoué) selon son statut.
+    fn replied(&self, status: u16, written: bool) {
+        match status {
+            400..=499 => bump(&self.client_errors),
+            500..=599 => bump(&self.server_errors),
+            _ => {}
+        }
+        if !written {
+            bump(&self.write_errors);
+        }
+    }
+}
+
 /// Lecture bornée par une échéance globale : un client qui envoie un octet de temps en temps est coupé quand même.
 struct Deadline<'a> {
     stream: &'a TcpStream,
@@ -180,26 +241,30 @@ fn close(stream: &TcpStream) {
     let _ = io::copy(&mut stream.take(64 * 1024), &mut io::sink());
 }
 
-fn serve_connection(stream: TcpStream, handler: &Handler, max_body: usize) {
+fn serve_connection(stream: TcpStream, handler: &Handler, max_body: usize, stats: &HttpStats) {
     let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
     let end = Instant::now() + CLIENT_TIMEOUT;
     let mut reader = BufReader::new(Deadline { stream: &stream, end });
     let reply = match read_request(&mut reader, max_body) {
         Ok(req) => Some(handler(&req)),
-        Err(e) => e.status().map(error_reply),
+        Err(e) => {
+            bump(if e == ParseError::Io { &stats.incomplete } else { &stats.invalid });
+            e.status().map(error_reply)
+        }
     };
     if let Some(reply) = reply {
-        let _ = write_reply(&mut &stream, &reply);
+        let written = write_reply(&mut &stream, &reply).is_ok();
+        stats.replied(reply.status, written);
         close(&stream);
     }
 }
 
 /// Décompte des connexions en cours, rendu même si le traitement panique.
-struct Slot(Arc<AtomicUsize>);
+struct Slot(Arc<HttpStats>);
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.0.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -220,10 +285,9 @@ fn wake_addr(addr: SocketAddr) -> SocketAddr {
 }
 
 impl HttpServer {
-    pub fn start(listener: TcpListener, handler: Arc<Handler>, max_body: usize) -> io::Result<HttpServer> {
+    pub fn start(listener: TcpListener, handler: Arc<Handler>, max_body: usize, stats: Arc<HttpStats>) -> io::Result<HttpServer> {
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
-        let active = Arc::new(AtomicUsize::new(0));
         let flag = stop.clone();
         let accept = std::thread::Builder::new().name("http-accept".into()).spawn(move || {
             // saturation : un événement au premier refus, un au retour à la normale (pas un par refus)
@@ -242,20 +306,25 @@ impl HttpServer {
                     std::thread::sleep(Duration::from_millis(10)); // trop de fichiers ouverts : ne pas tourner à vide
                     continue;
                 };
-                if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-                    active.fetch_sub(1, Ordering::SeqCst);
+                let before = stats.active.fetch_add(1, Ordering::SeqCst);
+                if before >= MAX_CONNECTIONS {
+                    stats.active.fetch_sub(1, Ordering::SeqCst);
+                    bump(&stats.refused);
                     log(saturated.failure(Instant::now()), "serveur_sature", "serveur_disponible", Level::Warn);
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-                    let _ = write_reply(&mut &stream, &error_reply(503));
+                    let written = write_reply(&mut &stream, &error_reply(503)).is_ok();
+                    stats.replied(503, written);
                     let _ = stream.shutdown(Shutdown::Both);
                     continue;
                 }
                 log(saturated.success(Instant::now()), "serveur_sature", "serveur_disponible", Level::Warn);
-                let slot = Slot(active.clone());
+                bump(&stats.accepted);
+                stats.max_active.fetch_max(before as u64 + 1, Ordering::Relaxed);
+                let slot = Slot(stats.clone());
                 let handler = handler.clone();
                 let spawned = std::thread::Builder::new().name("http-conn".into()).spawn(move || {
-                    let _slot = slot;
-                    serve_connection(stream, &*handler, max_body);
+                    let slot = slot; // rendu à la fin du traitement, même en cas de panique
+                    serve_connection(stream, &*handler, max_body, &slot.0);
                 });
                 if spawned.is_err() {
                     log(spawn_failed.failure(Instant::now()), "thread_non_demarre", "thread_redemarre", Level::Error);

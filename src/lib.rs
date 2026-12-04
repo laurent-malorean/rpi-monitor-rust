@@ -5,6 +5,7 @@ pub mod collector;
 pub mod history;
 pub mod journal;
 pub mod palette;
+pub mod process;
 pub mod render;
 pub mod sensors;
 pub mod ui;

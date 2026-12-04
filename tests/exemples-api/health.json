@@ -1,5 +1,24 @@
 {
   "demo": false,
+  "http": {
+    "accepted": 1520,
+    "active": 1,
+    "client_errors": 4,
+    "incomplete": 3,
+    "invalid": 1,
+    "max_active": 6,
+    "max_connections": 32,
+    "refused": 0,
+    "server_errors": 0,
+    "write_errors": 0
+  },
+  "process": {
+    "cpu_percent": 0.37,
+    "open_files": 12,
+    "peak_rss_bytes": 11534336,
+    "rss_bytes": 9437184,
+    "threads": 5
+  },
   "save": {
     "last_error": "écriture impossible : disque plein",
     "last_error_ts": 1699999970.0,
