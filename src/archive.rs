@@ -116,6 +116,24 @@ impl Series {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retention_keeps_the_period_exactly_at_the_limit() {
+        // (tests de mutation) une période pile à la limite de conservation reste
+        let mut s = super::Series::new(10.0, 100.0);
+        s.add(0.0, Some(1.0));
+        s.add(10.0, Some(2.0)); // clôt la période 0
+        s.add(100.0, Some(3.0));
+        assert_eq!(s.completed().first().map(|p| p.ts), Some(0.0));
+    }
+
+    #[test]
+    fn restore_ignores_a_repeated_period() {
+        let p = |ts: f64, v: f64| super::Point { ts, mean: v, min: v, max: v };
+        let mut s = super::Series::new(10.0, 100.0);
+        s.restore(vec![p(0.0, 1.0), p(0.0, 9.0), p(10.0, 2.0)]);
+        assert_eq!(s.completed().iter().map(|p| p.mean).collect::<Vec<_>>(), [1.0, 2.0]);
+    }
+
     use super::*;
 
     fn series() -> Series {

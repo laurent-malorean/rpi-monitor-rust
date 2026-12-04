@@ -182,3 +182,4 @@ Pour ajouter une métrique : une méthode dans `Sensors`, une série dans `Histo
 - [docs/design-system.md](docs/design-system.md) : palette, niveaux d’alerte, composants de l’interface et règles d’affichage des indicateurs.
 - [docs/travail-en-branches.md](docs/travail-en-branches.md) : une branche et un dossier de travail (`git worktree`) par tâche.
 - [docs/architecture.md](docs/architecture.md) : architecture du moteur, de l'API et de la sécurité.
+- [docs/tests-de-mutation.md](docs/tests-de-mutation.md) : efficacité des tests sur les parties critiques, cas non détectés et leur traitement.

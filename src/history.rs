@@ -136,6 +136,14 @@ impl BucketSeries {
 
 #[cfg(test)]
 mod tests {
+    use super::BucketSeries;
+
+    #[test]
+    fn empty_fan_series_has_no_last_value() {
+        // (tests de mutation) rien de mesuré : indisponible, jamais 0
+        assert_eq!(BucketSeries::new(10.0, 6).last(), None);
+    }
+
     use super::*;
 
     #[test]

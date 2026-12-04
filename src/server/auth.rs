@@ -51,10 +51,6 @@ impl Auth {
         Self { password, state: Mutex::new(State { sessions: VecDeque::new(), failures: VecDeque::new() }) }
     }
 
-    pub fn required(&self) -> bool {
-        self.password.is_some()
-    }
-
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -162,6 +158,11 @@ mod tests {
 
     #[test]
     fn wrong_password_is_denied() {
+        // (tests de mutation) une 2e connexion ne ferme pas la 1re : ordinateur et téléphone restent connectés
+        let a = auth();
+        let (t1, t2) = (token(a.login("s3cret-passphrase", 1.0)), token(a.login("s3cret-passphrase", 2.0)));
+        assert!(a.is_valid(&t1, 3.0) && a.is_valid(&t2, 3.0));
+
         assert_eq!(auth().login("nope", 1.0), Login::Denied);
         assert_eq!(auth().login("", 1.0), Login::Denied);
     }
@@ -172,6 +173,30 @@ mod tests {
         let t = token(a.login("s3cret-passphrase", 0.0));
         assert!(a.is_valid(&t, SESSION_S - 1.0));
         assert!(!a.is_valid(&t, SESSION_S + 1.0));
+        assert!(!a.is_valid(&t, SESSION_S), "expirée à l'instant exact de son échéance");
+    }
+
+    #[test]
+    fn expired_sessions_make_room_before_a_live_one_is_evicted() {
+        let a = auth();
+        for i in 0..MAX_SESSIONS {
+            token(a.login("s3cret-passphrase", i as f64 * 0.001));
+        }
+        let later = SESSION_S + 10.0; // toutes les précédentes ont expiré
+        let live = token(a.login("s3cret-passphrase", later));
+        token(a.login("s3cret-passphrase", later + 1.0));
+        assert!(a.is_valid(&live, later + 2.0), "une session valide n'est pas évincée tant que des expirées occupent la place");
+    }
+
+    #[test]
+    fn failures_age_out_after_one_minute_with_real_clock_values() {
+        let a = auth();
+        let t0 = 1_700_000_000.0; // heures réelles (secondes depuis 1970), pas de petits nombres
+        for i in 0..MAX_FAILURES {
+            assert_eq!(a.login("bad", t0 + i as f64), Login::Denied);
+        }
+        assert_eq!(a.login("s3cret-passphrase", t0 + 30.0), Login::TooManyAttempts);
+        assert!(matches!(a.login("s3cret-passphrase", t0 + 70.0), Login::Granted(_)));
     }
 
     #[test]
@@ -187,7 +212,6 @@ mod tests {
     #[test]
     fn disabled_auth_accepts_everything() {
         let a = Auth::new(None);
-        assert!(!a.required());
         assert!(a.is_valid("", 1.0));
     }
 

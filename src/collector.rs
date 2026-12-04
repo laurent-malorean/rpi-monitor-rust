@@ -408,6 +408,13 @@ mod tests {
 
     #[test]
     fn last_measurement_time_is_kept_per_sensor() {
+        // (tests de mutation) fenêtre de 30 min : 1800 valeurs au plus
+        let mut full = History::new();
+        for t in 0..2000 {
+            full.record_slow(t as f64, &slow(Some(1.0), None));
+        }
+        assert_eq!(full.snapshot(Key::Cpu).values.len(), 1800);
+
         let mut h = History::new();
         assert_eq!(h.last_seen(Key::Cpu), None, "jamais mesuré");
         h.record_slow(100.0, &slow(Some(5.0), None));
@@ -551,11 +558,15 @@ mod tests {
 
     #[test]
     fn monitor_records_in_background() {
+        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
+
         let m = Monitor::start(Box::new(Fake));
         std::thread::sleep(Duration::from_millis(700));
         let h = m.history();
         assert_eq!(h.lock().unwrap().snapshot(Key::Power).last, Some(3.5));
         assert_eq!(h.lock().unwrap().snapshot(Key::Temp).last, Some(40.0));
+        let ts = h.lock().unwrap().last_seen(Key::Temp).unwrap();
+        assert!(ts >= before - 1.0 && ts <= before + 5.0, "mesures horodatées à l'heure réelle : {ts}");
         m.stop();
     }
 

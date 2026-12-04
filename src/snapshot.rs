@@ -293,6 +293,15 @@ mod tests {
         saver.stop();
     }
 
+    #[test]
+    fn dropping_the_saver_still_writes_a_last_save_before_returning() {
+        // (tests de mutation) même sans appel à stop, la dernière sauvegarde est faite avant de rendre la main
+        let d = dir("drop");
+        let saver = Saver::start(Arc::new(Mutex::new(history_with_data())), d.clone(), Duration::from_secs(3600));
+        drop(saver);
+        assert!(d.join(FILE).exists());
+    }
+
     /// Points du CPU relus depuis `dir` : la sauvegarde précédente est-elle intacte ?
     fn cpu_points_on_disk(d: &Path) -> usize {
         let mut fresh = History::new();

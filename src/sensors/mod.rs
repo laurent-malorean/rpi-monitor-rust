@@ -92,6 +92,29 @@ pub trait Sensors: Send {
 
 #[cfg(test)]
 mod tests {
+    struct Minimal;
+    impl super::Sensors for Minimal {
+        fn cpu_percent(&mut self) -> Option<f64> { None }
+        fn cpu_freq_mhz(&mut self) -> Option<f64> { None }
+        fn ram_percent(&mut self) -> Option<f64> { None }
+        fn temperature_c(&mut self) -> Option<f64> { None }
+        fn fan(&mut self) -> Option<super::FanReading> { None }
+    }
+
+    #[test]
+    fn a_machine_without_optional_sensors_reports_them_unavailable_never_zero() {
+        use super::Sensors;
+        let mut m = Minimal;
+        assert!(m.cpu_cores_percent().is_empty());
+        assert_eq!((m.swap_percent(), m.power_w(), m.throttled()), (None, None, None));
+        assert!(m.top_ram(5).is_empty() && m.disks().is_empty());
+    }
+
+    #[test]
+    fn disk_of_zero_size_is_zero_percent_not_nan() {
+        assert_eq!(super::DiskUsage { mount: "/".into(), total_mb: 0.0, used_mb: 0.0 }.percent(), 0.0);
+    }
+
     use super::*;
 
     #[test]

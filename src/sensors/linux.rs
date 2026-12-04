@@ -324,6 +324,15 @@ mod tests {
 
     #[test]
     fn hwmon_detected_by_name_not_number() {
+        // (tests de mutation) ventilateur renuméroté après un redémarrage du pilote : retrouvé à la lecture suivante
+        let r = tmpdir("hwmon-renum");
+        make_sys(&r, 2, 75, 1700, 1);
+        let mut s = LinuxSensors::with_roots(&r, &r.join("noproc"));
+        assert_eq!(s.fan().unwrap().rpm, Some(1700));
+        fs::rename(r.join("class/hwmon/hwmon2"), r.join("class/hwmon/hwmon7")).unwrap();
+        assert_eq!(s.fan().unwrap().rpm, None, "disparu : indisponible");
+        assert_eq!(s.fan().unwrap().rpm, Some(1700), "retrouvé sous son nouveau numéro");
+
         let d = tmpdir("hwmon");
         make_sys(&d, 5, 75, 1700, 1);
         assert_eq!(find_hwmon("pwmfan", &d.join("class/hwmon")).unwrap().file_name().unwrap(), "hwmon5");
@@ -331,6 +340,14 @@ mod tests {
 
     #[test]
     fn linux_sensors_read() {
+        // (tests de mutation) sur un faux arbre, jamais de commande système (df, vcgencmd)
+        let fake = tmpdir("no-commands");
+        let mut quiet = LinuxSensors::with_roots(&fake, &fake);
+        assert!(quiet.disks().is_empty());
+        assert_eq!(quiet.power_w(), None);
+        // ligne /proc/stat minimale (5 compteurs, anciens noyaux) : lisible
+        assert_eq!(cpu_times("cpu 1 2 3 4 5"), Some((15, 9)));
+
         let d = tmpdir("read");
         make_sys(&d, 2, 75, 1700, 1);
         let mut s = LinuxSensors::with_roots(&d, &d.join("noproc"));
