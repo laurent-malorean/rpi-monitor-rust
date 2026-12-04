@@ -171,7 +171,10 @@ const tests = {
     assert.deepEqual(all(card('disks')).filter((e) => e.className.startsWith('fill')).map((e) => e.className), ['fill', 'fill bad']);
     assert.ok(card('top-ram').textContent.includes('chromium'));
     assert.equal(page.app.children.at(-1), card('uptime'), 'Disponibilité en dernier, après Throttling');
-    assert.ok(card('uptime').textContent.includes('Allumé depuis3 j 1 h · le '), card('uptime').textContent);
+    const big = all(card('uptime')).find((e) => e.className === 'value');
+    assert.equal(big && big.textContent, '3j 1h', 'durée depuis le démarrage en gros, unités en petit');
+    assert.deepEqual(all(big).filter((e) => e.tagName === 'SMALL').map((e) => e.textContent), ['j', 'h']);
+    assert.ok(card('uptime').textContent.includes('Allumé depuis le '), card('uptime').textContent);
     assert.ok(card('uptime').textContent.includes('Service actif depuis1 h'));
     assert.ok(card('uptime').textContent.includes('0.52 · 0.48 · 0.40 (1, 5, 15 min)'));
     const health = example('health');
@@ -202,6 +205,10 @@ const tests = {
     assert.deepEqual(none.map((l) => l[1]), ['indisponible', 'indisponible', 'indisponible', 'indisponible']);
     assert.deepEqual(t.uptimeLines(undefined, now, () => 0).map((l) => l[1]), none.map((l) => l[1]), 'pas encore de réponse');
     assert.equal(t.fmtDateTime(1709210000, () => 3600), '29/02/2024 13:33', 'fuseau local, année bissextile');
+  },
+  'uptimeParts : nombres et unités séparés pour la valeur en gros'() {
+    assert.deepEqual(t.uptimeParts(3 * 86400 + 4 * 3600 + 60), [[3, 'j'], [4, 'h']]);
+    assert.deepEqual(t.uptimeParts(30), []);
   },
   'fmtUptime : deux plus grandes unités, jamais « 0 min » ni négatif'() {
     assert.equal(t.fmtUptime(59.9), 'moins d’1 min');
