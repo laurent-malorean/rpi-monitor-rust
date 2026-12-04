@@ -1,6 +1,6 @@
 //! Dessin ratatui : en-tête, huit lignes empilées (valeurs à gauche, courbe à droite), pied de page.
 
-use crate::app::{fmt_memory, App, LaneView, Spec, SPECS};
+use crate::app::{fmt_memory, round_up, App, LaneView, Spec, SPECS};
 use crate::collector::Key;
 use crate::render::{auto_scale, big_digits, merge_braille, render_line, render_rows, resample};
 use ratatui::layout::{Alignment, Constraint, Layout, Margin, Rect};
@@ -158,7 +158,7 @@ fn draw_disks(frame: &mut Frame, app: &App, area: Rect) {
         .disks()
         .iter()
         .take(DISKS_MAX)
-        .map(|d| format!("{} / {}  {:.0} %", fmt_memory(d.used_mb), fmt_memory(d.total_mb), d.percent()))
+        .map(|d| format!("{} / {}  {:.0} %", fmt_memory(d.used_mb), fmt_memory(d.total_mb), round_up(d.percent(), 0)))
         .collect();
     let text_w = texts.iter().map(|t| t.chars().count()).max().unwrap_or(0);
     let bar_w = (area.width as usize).saturating_sub(2 + NAME_W + 1 + text_w + 1).max(4);
@@ -183,7 +183,7 @@ fn draw_top_ram(frame: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::styled("indisponible", dim));
     }
     for p in app.top_ram() {
-        lines.push(Line::from(format!("{:<24} {:>8} {:>7}", p.name, fmt_memory(p.mb), format!("{:.1} %", p.percent))));
+        lines.push(Line::from(format!("{:<24} {:>8} {:>7}", p.name, fmt_memory(p.mb), format!("{:.1} %", round_up(p.percent, 1)))));
     }
     frame.render_widget(Paragraph::new(lines), area.inner(Margin::new(1, 0)));
 }
@@ -343,7 +343,7 @@ mod tests {
         let row = |t: &str| s.iter().position(|l| l.contains(t)).unwrap_or_else(|| panic!("{t} absent"));
         let (cpu, disks, ram) = (row("CPU (%)"), row("Disques"), row("RAM (%)"));
         assert!(cpu < disks && disks < ram, "ordre : {cpu} {disks} {ram}");
-        assert!(s[disks + 1].starts_with(" /") && s[disks + 1].contains("11.7 Go / 57.6 Go") && s[disks + 1].contains("20 %"));
+        assert!(s[disks + 1].starts_with(" /") && s[disks + 1].contains("11.8 Go / 57.7 Go") && s[disks + 1].contains("21 %"));
         let l = &s[disks + 2];
         assert!(l.contains("/media/disk1") && l.contains("512.0 Go / 1.0 To") && l.contains("50 %"));
         assert!(l.contains('█') && l.contains('░'), "barre de progression : {l}");
@@ -371,7 +371,7 @@ mod tests {
         assert!(s.contains("RPi Monitor") && s.contains("DEMO"));
         assert!(s.contains("Quitter") && s.contains("Pause") && s.contains("Reset") && s.contains("Fenêtre"));
         assert!(s.contains("┏━┓")); // gros chiffres
-        assert!(s.contains("min 20 max 49 moy 34")); // statistiques CPU
+        assert!(s.contains("min 20 max 49 moy 35")); // statistiques CPU, moyenne 34.5 arrondie au supérieur
         assert!(s.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))); // courbe
     }
 

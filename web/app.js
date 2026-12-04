@@ -25,17 +25,24 @@ const METRICS = [
 
 // ---------- logique pure (testée avec node) ----------
 
-/** Valeur affichée d'un indicateur : entier arrondi au supérieur, sauf la température (1 décimale). */
+/** Arrondi au supérieur à d décimales, règle commune avec le terminal ; le léger retrait absorbe
+ *  l'erreur de virgule flottante (40.1 × 10 = 401.000…06 ne doit pas donner 40.2), jamais « -0 ». */
+function ceilTo(v, d) {
+  const f = 10 ** d;
+  const r = Math.ceil(v * f - 1e-9) / f;
+  return r === 0 ? 0 : r;
+}
+
+/** Valeur affichée d'un indicateur : arrondie au supérieur, entière sauf la température (1 décimale). */
 function fmtValue(v, m) {
-  if (v === null || v === undefined || Number.isNaN(v)) return '--';
-  return m.decimals === 0 ? String(Math.ceil(v)) : Number(v).toFixed(m.decimals);
+  return fmt(v, m.decimals);
 }
 
 /** Taille : Mo sous 1 Go, Go sous 1 To, sinon To (une décimale). */
 function fmtMemory(mb) {
   if (mb === null || mb === undefined || Number.isNaN(mb)) return '--';
-  if (mb < 1024) return Math.ceil(mb) + ' Mo';
-  return mb >= 1024 * 1024 ? (mb / 1024 / 1024).toFixed(1) + ' To' : (mb / 1024).toFixed(1) + ' Go';
+  if (mb < 1024) return ceilTo(mb, 0) + ' Mo';
+  return mb >= 1024 * 1024 ? fmt(mb / 1024 / 1024, 1) + ' To' : fmt(mb / 1024, 1) + ' Go';
 }
 
 /** Couleur de la barre d'un disque : alerte dès 80 % d'occupation, critique dès 90 %. */
@@ -44,7 +51,7 @@ function diskLevel(percent) {
 }
 
 function fmt(v, decimals) {
-  return v === null || v === undefined || Number.isNaN(v) ? '--' : Number(v).toFixed(decimals);
+  return v === null || v === undefined || Number.isNaN(v) ? '--' : ceilTo(Number(v), decimals).toFixed(decimals);
 }
 
 /** Coupe la série là où il manque des mesures : un trou n'est jamais relié ni rempli de zéros. */
@@ -305,7 +312,7 @@ function renderDisks(items) {
   if (!items || !items.length) return disks.append(emptyState('indisponible', 'li'));
   for (const d of items) {
     disks.append(h('li', null,
-      h('div', { class: 'row' }, h('span', { class: 'name' }, d.mount), h('span', { class: 'size' }, fmtMemory(d.used_mb) + ' / ' + fmtMemory(d.total_mb) + ' · ' + Math.ceil(d.percent) + ' %')),
+      h('div', { class: 'row' }, h('span', { class: 'name' }, d.mount), h('span', { class: 'size' }, fmtMemory(d.used_mb) + ' / ' + fmtMemory(d.total_mb) + ' · ' + fmt(d.percent, 0) + ' %')),
       meter(d.percent, d.mount)));
   }
 }

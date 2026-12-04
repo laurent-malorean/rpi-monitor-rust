@@ -63,15 +63,18 @@ const tests = {
     assert.equal(t.fmt(NaN, 1), '--');
     assert.equal(t.fmt(0, 1), '0.0');
     assert.equal(t.fmt(41.256, 1), '41.3');
+    assert.equal(t.fmt(41.21, 1), '41.3', 'arrondi au supérieur');
+    assert.equal(t.fmt(-0.04, 1), '0.0');
   },
-  'fmtValue : entier arrondi au supérieur, sauf la température (1 décimale)'() {
+  'fmtValue : arrondi au supérieur, entier sauf la température (1 décimale)'() {
     const by = (id) => t.METRICS.find((m) => m.id === id);
     assert.equal(t.fmtValue(0.3, by('cpu')), '1');
     assert.equal(t.fmtValue(14.7, by('cpu')), '15');
     assert.equal(t.fmtValue(12, by('cpu')), '12', 'une valeur entière ne monte pas');
     assert.equal(t.fmtValue(0, by('cpu')), '0');
     assert.equal(t.fmtValue(1513.6, by('freq')), '1514');
-    assert.equal(t.fmtValue(46.34, by('temp')), '46.3');
+    assert.equal(t.fmtValue(46.34, by('temp')), '46.4', 'arrondi au supérieur aussi avec une décimale');
+    assert.equal(t.fmtValue(40.1, by('temp')), '40.1', 'pas de dixième en trop dû au calcul en virgule flottante');
     assert.equal(t.fmtValue(null, by('cpu')), '--', 'indisponible, jamais 0');
     assert.equal(t.fmtValue(NaN, by('temp')), '--');
   },
@@ -91,6 +94,7 @@ const tests = {
   'fmtMemory : Mo en dessous de 1 Go, Go avec une décimale au-dessus'() {
     assert.equal(t.fmtMemory(512.4), '513 Mo');
     assert.equal(t.fmtMemory(1536), '1.5 Go');
+    assert.equal(t.fmtMemory(1030), '1.1 Go', 'arrondi au supérieur');
     assert.equal(t.fmtMemory(null), '--');
   },
   'diskLevel : normal, alerte dès 80 %, critique dès 90 %'() {

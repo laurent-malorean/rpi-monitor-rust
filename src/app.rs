@@ -23,14 +23,22 @@ const fn spec(key: Key, title: &'static str, unit: &'static str, color: Color) -
     Spec { key, title, unit, color, decimals: 1, fixed: None, min_span: 10.0, bars: false, step_s: 1.0, compact: false }
 }
 
+/// Arrondi au supérieur à `decimals` décimales : règle d'affichage commune du terminal et du Web.
+/// Le léger retrait absorbe l'erreur de virgule flottante (40.1 × 10 = 401.000…06 ne doit pas donner 40.2).
+pub fn round_up(v: f64, decimals: usize) -> f64 {
+    let f = 10f64.powi(decimals as i32);
+    let r = (v * f - 1e-9).ceil() / f;
+    if r == 0.0 { 0.0 } else { r } // jamais « -0 »
+}
+
 /// Taille affichée : Mo sous 1 Go, Go sous 1 To, sinon To (arrondi au supérieur, comme les autres valeurs).
 pub fn fmt_memory(mb: f64) -> String {
     if mb < 1024.0 {
-        format!("{} Mo", mb.ceil())
+        format!("{} Mo", round_up(mb, 0))
     } else if mb >= 1024.0 * 1024.0 {
-        format!("{:.1} To", mb / 1024.0 / 1024.0)
+        format!("{:.1} To", round_up(mb / 1024.0 / 1024.0, 1))
     } else {
-        format!("{:.1} Go", mb / 1024.0)
+        format!("{:.1} Go", round_up(mb / 1024.0, 1))
     }
 }
 
@@ -65,7 +73,7 @@ pub struct LaneView {
 }
 
 fn fmt(v: Option<f64>, decimals: usize) -> String {
-    v.map_or_else(|| "--".to_string(), |v| format!("{v:.decimals$}"))
+    v.map_or_else(|| "--".to_string(), |v| format!("{:.decimals$}", round_up(v, decimals)))
 }
 
 fn throttle_summary(thr: Option<&Throttle>) -> String {
@@ -250,6 +258,17 @@ mod tests {
         for k in [Key::Ram, Key::Swap, Key::Power] {
             assert_eq!(SPECS.iter().find(|s| s.key == k).map(|s| s.decimals), Some(0), "{}", k.id());
         }
+    }
+
+    #[test]
+    fn values_are_rounded_up() {
+        assert_eq!(fmt(Some(14.2), 0), "15");
+        assert_eq!(fmt(Some(12.0), 0), "12", "une valeur entière ne monte pas");
+        assert_eq!(fmt(Some(46.34), 1), "46.4");
+        assert_eq!(fmt(Some(40.1), 1), "40.1", "pas de dixième en trop dû au calcul en virgule flottante");
+        assert_eq!(fmt(Some(-0.04), 1), "0.0");
+        assert_eq!(fmt(None, 1), "--");
+        assert_eq!(fmt_memory(1030.0), "1.1 Go");
     }
 
     #[test]
