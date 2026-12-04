@@ -1,4 +1,4 @@
-//! Interface Web : contrôles de structure et logique JS (Node, ignoré si absent).
+//! Interface Web : contrôles de structure et logique JS (Node ; sauté si absent, obligatoire si RPI_MONITOR_REQUIRE_NODE est défini).
 
 use std::fs;
 use std::path::Path;
@@ -43,13 +43,23 @@ fn page_never_writes_html_from_data() {
     assert!(!web("app.js").contains("innerHTML"));
 }
 
+/// Lance les tests JS avec `node`. Sans Node : échec si `required`, sinon tests sautés et signalés (`None`).
+fn run_js_tests(node: &str, required: bool) -> Option<std::process::Output> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+    match Command::new(node).arg(dir.join("app.test.js")).output() {
+        Ok(out) => Some(out),
+        Err(e) if required => panic!("node absent alors que RPI_MONITOR_REQUIRE_NODE est défini : {e}"),
+        Err(_) => {
+            eprintln!("node absent : tests JS SAUTÉS (non joués, pas réussis)");
+            None
+        }
+    }
+}
+
 #[test]
 fn js_logic_passes_its_node_tests() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
-    let Ok(out) = Command::new("node").arg(dir.join("app.test.js")).output() else {
-        eprintln!("node absent : tests JS ignorés");
-        return;
-    };
+    let required = std::env::var_os("RPI_MONITOR_REQUIRE_NODE").is_some();
+    let Some(out) = run_js_tests("node", required) else { return };
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
 
@@ -82,4 +92,16 @@ fn page_finds_its_own_base_with_or_without_the_trailing_slash() {
     let script = &html[boot..html.find("</script>").unwrap()];
     assert!(script.contains("createElement('base')") && script.contains("location.pathname"));
     assert!(!web("app.js").contains("document.write"));
+}
+
+#[test]
+#[should_panic(expected = "node absent")]
+fn missing_node_fails_when_node_is_required() {
+    // en CI (RPI_MONITOR_REQUIRE_NODE défini), sauter les tests JS ferait passer pour réussi un test non joué
+    run_js_tests("node-introuvable-pour-le-test", true);
+}
+
+#[test]
+fn missing_node_is_reported_as_skipped_otherwise() {
+    assert!(run_js_tests("node-introuvable-pour-le-test", false).is_none());
 }
